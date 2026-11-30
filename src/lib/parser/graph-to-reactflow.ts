@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import type { Node, Edge } from "@xyflow/react";
+import { MarkerType } from "@xyflow/react";
 import type { FlowchartGraph, NodeStyleOverride, EdgeStyleOverride } from "@/types/graph";
 
 /**
@@ -116,6 +117,7 @@ export function graphToReactFlow(
     source: e.source,
     target: e.target,
     type: "custom",
+    markerEnd: { type: MarkerType.ArrowClosed, color: e.style?.lineColor ?? graph.globalEdgeStyle?.lineColor },
     animated: e.type === "dotted",
     style: {
       ...(e.type === "thick" ? { strokeWidth: 3 } : {}),

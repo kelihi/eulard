@@ -19,6 +19,22 @@ export function canvasSvg(root: HTMLElement): SVGSVGElement {
   const origin = viewport.getBoundingClientRect();
   const zoom = new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a;
   const svg = svgElement("svg");
+  const markers = new Map<string, string>();
+  const defs = svgElement("defs");
+  for (const original of root.querySelectorAll<SVGMarkerElement>("marker.react-flow__arrowhead")) {
+    const marker = original.cloneNode(true) as SVGMarkerElement;
+    marker.id = `arrowhead-${markers.size}`;
+    const symbol = original.querySelector("polyline");
+    const copy = marker.querySelector("polyline");
+    if (symbol && copy) {
+      const css = getComputedStyle(symbol);
+      copy.style.fill = css.fill;
+      copy.style.stroke = css.stroke;
+    }
+    markers.set(original.id, marker.id);
+    defs.append(marker);
+  }
+  svg.append(defs);
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   function bounds(rect: DOMRect) {
     const x = (rect.left - origin.left) / zoom;
@@ -98,11 +114,14 @@ export function canvasSvg(root: HTMLElement): SVGSVGElement {
   for (const path of viewport.querySelectorAll<SVGPathElement>(".react-flow__edge-path")) {
     bounds(path.getBoundingClientRect());
     const css = getComputedStyle(path);
+    const markerId = path.getAttribute("marker-end")?.match(/^url\(['"]?#(.+?)['"]?\)$/)?.[1];
+    const marker = markerId && markers.get(markerId);
     svg.append(svgElement("path", {
       d: path.getAttribute("d") ?? "", fill: "none",
       stroke: path.dataset.exportStroke || css.stroke,
       "stroke-width": path.dataset.exportWidth || css.strokeWidth,
       "stroke-dasharray": css.strokeDasharray,
+      ...(marker ? { "marker-end": `url(#${marker})` } : {}),
     }));
   }
   for (const node of viewport.querySelectorAll<HTMLElement>(".react-flow__node")) {
