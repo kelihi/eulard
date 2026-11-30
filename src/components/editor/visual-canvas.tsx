@@ -81,11 +81,11 @@ function VisualCanvasInner() {
 
   // Sync code back to store from graph
   const syncGraphToCode = useCallback(
-    (updatedGraph: FlowchartGraph) => {
+    (updatedGraph: FlowchartGraph, geometryAlreadyRendered = false) => {
       graphRef.current = updatedGraph;
       const newCode = graphToMermaid(updatedGraph);
-      codeFromCanvasRef.current = newCode;
-      setRenderedCode(newCode);
+      codeFromCanvasRef.current = geometryAlreadyRendered ? newCode : null;
+      if (geometryAlreadyRendered) setRenderedCode(newCode);
       setCode(newCode);
     },
     [setCode]
@@ -243,7 +243,7 @@ function VisualCanvasInner() {
             graphRef.current,
             updatedNodes
           );
-          syncGraphToCode(updatedGraph);
+          syncGraphToCode(updatedGraph, true);
         }
 
         return updatedNodes;
