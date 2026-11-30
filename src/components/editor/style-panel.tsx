@@ -59,7 +59,11 @@ function ColorInput({ label, value, onChange, onClear }: ColorInputProps) {
         <input
           type="text"
           value={value || ""}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            // Accept a color pasted verbatim from a quoted Mermaid directive.
+            const color = e.target.value.replace(/^\s*"([^"]*)"\s*$/, "$1");
+            if (!color.includes('"')) onChange(color);
+          }}
           placeholder="auto"
           className="w-[72px] text-xs px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
         />
