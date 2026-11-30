@@ -7,7 +7,7 @@ import type {
   MermaidNodeType,
   MermaidEdgeType,
 } from "@/types/graph";
-import { parseAnnotations, serializeAnnotation } from "./annotations";
+import { edgesByEndpoint, parseAnnotations, resolveEdgeAnnotation, serializeAnnotation } from "./annotations";
 import type { NodeAnnotation, EdgeAnnotation } from "@/types/annotations";
 
 /**
@@ -133,13 +133,8 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
   }
 
   if (subgraphStack.length) return null;
-  // An endpoint annotation identifies a connection only when that pair is unique.
-  const uniqueEdges = new Map<string, GraphEdge | undefined>();
-  for (const edge of edges) {
-    const key = `${edge.source}->${edge.target}`;
-    uniqueEdges.set(key, uniqueEdges.has(key) ? undefined : edge);
-  }
-  applyAnnotations(nodes, uniqueEdges, objectAnnotations.map(({ ann }) => ann));
+  const pairs = edgesByEndpoint(edges);
+  applyAnnotations(nodes, pairs, objectAnnotations.map(({ ann }) => ann));
   // Keep metadata outside the graph model, including future annotation fields.
   for (const { raw, ann } of objectAnnotations) {
     if (ann.kind === "node" && nodes.has(ann.id)) {
@@ -147,10 +142,8 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
       if (shape || ann.extra) passthrough.push("    " + serializeAnnotation({
         kind: "node", id: ann.id, shape, extra: ann.extra,
       }));
-    } else if (ann.kind === "edge" && uniqueEdges.get(`${ann.source}->${ann.target}`)) {
-      if (ann.extra) passthrough.push("    " + serializeAnnotation({
-        kind: "edge", source: ann.source, target: ann.target, extra: ann.extra,
-      }));
+    } else if (ann.kind === "edge" && resolveEdgeAnnotation(pairs, ann)) {
+      continue;
     } else if (ann.kind === "node" && ann.position && groupIds.has(ann.id)) {
       subgraphs.find((group) => group.id === ann.id)!.position = ann.position;
       if (ann.size || ann.shape || ann.style || ann.extra) {
@@ -178,7 +171,7 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
 
 function applyAnnotations(
   nodes: Map<string, GraphNode>,
-  uniqueEdges: Map<string, GraphEdge | undefined>,
+  pairs: Map<string, GraphEdge[]>,
   annotations: ReturnType<typeof parseAnnotations>["annotations"]
 ) {
   for (const ann of annotations) {
@@ -193,9 +186,10 @@ function applyAnnotations(
       if (ann.style) node.style = { ...node.style, ...ann.style };
       if (ann.shape && isMermaidNodeType(ann.shape)) node.type = ann.shape;
     } else if (ann.kind === "edge") {
-      const edge = uniqueEdges.get(`${ann.source}->${ann.target}`);
+      const edge = resolveEdgeAnnotation(pairs, ann);
       if (!edge) continue;
       if (ann.style) edge.style = { ...edge.style, ...ann.style };
+      if (ann.extra) edge.annotationExtra = { ...edge.annotationExtra, ...ann.extra };
     }
   }
 }

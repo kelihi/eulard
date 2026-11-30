@@ -9,9 +9,46 @@ import type {
   NodeStyleOverride,
   EdgeStyleOverride,
   DiagramStyles,
+  GraphEdge,
 } from "@/types/graph";
 
 const DIRECTIVE_RE = /^\s*%%@\s+(.+?)\s*$/;
+
+export function edgeAnnotationKey(source: string, target: string, ordinal?: number): string {
+  return ordinal === undefined ? `${source}->${target}` : `${source}->${target}#${ordinal}`;
+}
+
+export function parseEdgeAnnotationKey(key: string) {
+  const parts = key.split("->");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return;
+  const [source, endpoint] = parts;
+  const match = /^([^#]+)(?:#(\d+))?$/.exec(endpoint);
+  if (!match) return;
+  const target = match[1];
+  if (match[2] === undefined) return { source, target };
+  const ordinal = Number(match[2]);
+  if (Number.isSafeInteger(ordinal)) return { source, target, ordinal };
+}
+
+export function edgesByEndpoint(edges: GraphEdge[]) {
+  const pairs = new Map<string, GraphEdge[]>();
+  for (const edge of edges) {
+    const key = edgeAnnotationKey(edge.source, edge.target);
+    const pair = pairs.get(key);
+    if (pair) pair.push(edge);
+    else pairs.set(key, [edge]);
+  }
+  return pairs;
+}
+
+export function resolveEdgeAnnotation(
+  pairs: Map<string, GraphEdge[]>,
+  { source, target, ordinal }: Pick<EdgeAnnotation, "source" | "target" | "ordinal">,
+) {
+  const pair = pairs.get(edgeAnnotationKey(source, target));
+  if (ordinal !== undefined) return pair?.[ordinal];
+  return pair?.length === 1 ? pair[0] : undefined;
+}
 
 // Mermaid frontmatter can contain directive-looking text in YAML block scalars.
 function diagramStartLine(lines: string[]): number {
@@ -60,10 +97,10 @@ function parseDirectiveBody(body: string): Annotation {
     }
     case "edge": {
       if (tokens.length < 2) throw new Error("edge directive needs source->target");
-      const [source, target] = tokens[1].split("->");
-      if (!source || !target) throw new Error("edge id must be source->target");
+      const selector = parseEdgeAnnotationKey(tokens[1]);
+      if (!selector) throw new Error("edge id must be source->target or source->target#ordinal");
       const attrs = tokensToAttrs(tokens.slice(2));
-      return buildEdgeAnnotation(source, target, attrs);
+      return buildEdgeAnnotation(selector, attrs);
     }
     case "defaults": {
       if (tokens.length < 2 || (tokens[1] !== "node" && tokens[1] !== "edge"))
@@ -171,11 +208,10 @@ function buildNodeAnnotation(id: string, attrs: Record<string, string>): NodeAnn
 }
 
 function buildEdgeAnnotation(
-  source: string,
-  target: string,
+  selector: Pick<EdgeAnnotation, "source" | "target" | "ordinal">,
   attrs: Record<string, string>
 ): EdgeAnnotation {
-  const ann: EdgeAnnotation = { kind: "edge", source, target };
+  const ann: EdgeAnnotation = { kind: "edge", ...selector };
   const extra: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(attrs)) {
@@ -274,11 +310,11 @@ function serializeNodeAnnotation(ann: NodeAnnotation): string {
 }
 
 function serializeEdgeAnnotation(ann: EdgeAnnotation): string {
-  const parts: string[] = ["%%@", "edge", `${ann.source}->${ann.target}`];
+  const parts: string[] = ["%%@", "edge", edgeAnnotationKey(ann.source, ann.target, ann.ordinal)];
   if (ann.style?.lineColor) parts.push(`color=${quoteIfNeeded(ann.style.lineColor)}`);
   if (Number.isFinite(ann.style?.lineThickness)) parts.push(`width=${ann.style!.lineThickness}`);
   if (ann.style?.fontFamily) parts.push(`font=${quoteIfNeeded(ann.style.fontFamily)}`);
-  if (ann.style?.fontSize) parts.push(`fontSize=${ann.style.fontSize}`);
+  if (Number.isFinite(ann.style?.fontSize)) parts.push(`fontSize=${ann.style!.fontSize}`);
   if (ann.style?.fontColor) parts.push(`fontColor=${quoteIfNeeded(ann.style.fontColor)}`);
   for (const [k, v] of Object.entries(ann.extra ?? {})) parts.push(`${k}=${quoteIfNeeded(v)}`);
   return parts.join(" ");
@@ -366,9 +402,11 @@ function quoteIfNeeded(value: string): string {
  * mermaid-preview, but without the legacy sidecar input — used by the style
  * panel to read the current per-object and global styles directly from code.
  */
-export function stylesFromCode(code: string): DiagramStyles {
+export function stylesFromCode(code: string, edgePairs: readonly string[] = []): DiagramStyles {
   const result: DiagramStyles = {};
   const { annotations } = parseAnnotations(code);
+  const counts = new Map<string, number>();
+  for (const pair of edgePairs) counts.set(pair, (counts.get(pair) ?? 0) + 1);
   for (const ann of annotations) {
     if (ann.kind === "defaults" && ann.scope === "node") {
       result.globalNode = {
@@ -386,7 +424,11 @@ export function stylesFromCode(code: string): DiagramStyles {
         [ann.id]: { ...result.nodes?.[ann.id], ...ann.style },
       };
     } else if (ann.kind === "edge" && ann.style) {
-      const edgeKey = `${ann.source}->${ann.target}`;
+      const pair = edgeAnnotationKey(ann.source, ann.target);
+      // A unique connection and its zeroth occurrence are the same object.
+      // Merge its fields in directive order, before grouping them by key.
+      const edgeKey = ann.ordinal === 0 && counts.get(pair) === 1
+        ? pair : edgeAnnotationKey(ann.source, ann.target, ann.ordinal);
       result.edges = {
         ...result.edges,
         [edgeKey]: { ...result.edges?.[edgeKey], ...ann.style },

@@ -15,6 +15,8 @@ export interface EdgeAnnotation {
   kind: "edge";
   source: string;
   target: string;
+  /** Zero-based occurrence among connections with these directed endpoints. */
+  ordinal?: number;
   style?: EdgeStyleOverride;
   extra?: Record<string, string>;
 }

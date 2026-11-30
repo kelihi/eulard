@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useDiagramStore } from "@/stores/diagram-store";
 import { getMermaidInitConfig } from "@/lib/mermaid-theme";
+import type { FlowDB } from "mermaid/dist/diagrams/flowchart/flowDb.js";
+import type { FlowEdge } from "mermaid/dist/diagrams/flowchart/types.js";
 import type { DiagramStyles } from "@/types/graph";
-import { parseAnnotations, stylesFromCode } from "@/lib/parser/annotations";
+import { edgeAnnotationKey, parseAnnotations, stylesFromCode } from "@/lib/parser/annotations";
 import { isLineColor } from "@/lib/parser/native-link-styles";
 import { parseMermaidSource } from "@/lib/parser/parse-mermaid-source";
 import {
@@ -66,13 +68,59 @@ function sanitizeCssSelector(value: string): string {
   return value.replace(/[\\"'\[\]{}();:]/g, "");
 }
 
+type PreviewEdge = Pick<FlowEdge, "id" | "start" | "end">;
+
+export async function previewEdgeTopology(
+  mermaid: typeof import("mermaid").default,
+  source: string,
+  diagramType: string,
+): Promise<PreviewEdge[]> {
+  if (!["flowchart", "flowchart-v2", "flowchart-elk"].includes(diagramType)) return [];
+  const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
+  if (diagram.type !== diagramType) return [];
+  return (diagram.db as FlowDB).getEdges();
+}
+
+function annotationPaths(svg: SVGSVGElement, edges: PreviewEdge[]) {
+  const pathsById = new Map<string, SVGPathElement | null>();
+  for (const path of svg.querySelectorAll<SVGPathElement>("path.flowchart-link[id]")) {
+    pathsById.set(path.id, pathsById.has(path.id) ? null : path);
+  }
+  const pairs = new Map<string, PreviewEdge[]>();
+  const seenIds = new Set<string>();
+  for (const edge of edges) {
+    const pair = `${edge.start}->${edge.end}`;
+    if (!pairs.has(pair)) pairs.set(pair, []);
+    pairs.get(pair)!.push(edge);
+    // Distinct endpoint pairs can generate the same DOM ID, even if only one
+    // path is painted. A duplicate parsed or rendered ID cannot identify a link.
+    if (edge.id) {
+      if (seenIds.has(edge.id)) pathsById.set(edge.id, null);
+      seenIds.add(edge.id);
+    }
+  }
+  const targets = new Map<string, SVGPathElement>();
+  for (const [pair, links] of pairs) {
+    links.forEach(({ id }, ordinal) => {
+      const path = id && pathsById.get(id);
+      if (!path) return;
+      targets.set(id, path);
+      targets.set(`${pair}#${ordinal}`, path);
+      if (links.length === 1) targets.set(pair, path);
+    });
+  }
+  return targets;
+}
+
 /** Build CSS rules from diagram styles and inject into SVG */
-export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
+export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, edges: PreviewEdge[] = []): void {
   // Remove any previously injected style element
   const existingStyle = svgEl.querySelector("style[data-eulard-styles]");
   if (existingStyle) existingStyle.remove();
 
   const rules: string[] = [];
+  const paths = Array.from(svgEl.querySelectorAll<SVGPathElement>(".edgePath path, path.flowchart-link"));
+  const localWidths = new Map<SVGPathElement, number>();
   const gNode = styles.globalNode;
   const gEdge = styles.globalEdge;
 
@@ -110,7 +158,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
 
     // Mermaid emits native linkStyle properties inline on the exact edge.
     // Apply each default independently so a native width can inherit color.
-    for (const path of svgEl.querySelectorAll<SVGPathElement>(".edgePath path, .flowchart-link")) {
+    for (const path of paths) {
       path.toggleAttribute("data-default-stroke", !path.style.getPropertyValue("stroke"));
       path.toggleAttribute("data-default-width", !path.style.getPropertyValue("stroke-width"));
     }
@@ -171,27 +219,26 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
   }
 
   // Per-edge overrides
-  if (styles.edges) {
-    const paths = Array.from(svgEl.querySelectorAll<SVGPathElement>("path.flowchart-link[id]"));
+  if (styles.edges && edges.length) {
+    const targets = annotationPaths(svgEl, edges);
     for (const [edgeKey, es] of Object.entries(styles.edges)) {
-      // Mermaid puts the ID on the path and on the label's data-id. Match the
-      // complete endpoint pair before its numeric suffix, and skip parallel pairs.
-      const matches = paths.filter(path => edgeKey.includes("->")
-        ? path.id.replace(/_\d+$/, "") === "L_" + edgeKey.replace("->", "_")
-        : path.id === edgeKey);
-      if (matches.length !== 1) continue;
-      const id = matches[0].id;
-      if (!/^[\w-]+$/.test(id)) continue;
+      const path = targets.get(edgeKey);
+      if (!path) continue;
+      // The ID is authored Mermaid text. CSS hex escapes also preserve Unicode
+      // and punctuation in IDs inside the standalone SVG's quoted selectors.
+      const id = path.id.replace(/[^\w-]/gu, char => `\\${char.codePointAt(0)!.toString(16)} `);
       const pathRules: string[] = [];
       const labelRules: string[] = [];
 
       if (es.lineColor)
         pathRules.push(`stroke: ${sanitizeCssValue(es.lineColor)} !important`);
-      if (es.lineThickness != null)
+      if (es.lineThickness != null) {
+        localWidths.set(path, es.lineThickness);
         pathRules.push(`stroke-width: ${sanitizeCssValue(String(es.lineThickness))}px !important`);
+      }
       if (pathRules.length > 0) {
         rules.push(
-          `path[id="${id}"] { ${pathRules.join("; ")} }`
+          `path.flowchart-link[id="${id}"] { ${pathRules.join("; ")} }`
         );
       }
 
@@ -209,6 +256,19 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
     }
   }
 
+  // Mermaid arrowheads can use user-space units: a zero-width stroke can still
+  // paint its markers. Follow the same width cascade without editing shared defs.
+  for (const path of paths) {
+    const native = path.style.getPropertyValue("stroke-width");
+    const local = localWidths.get(path);
+    const width = local != null && !path.style.getPropertyPriority("stroke-width")
+      ? local : native || gEdge?.lineThickness;
+    path.toggleAttribute("data-eulard-no-markers", width != null && parseFloat(String(width)) === 0);
+  }
+  if (svgEl.querySelector("[data-eulard-no-markers]")) {
+    rules.push("[data-eulard-no-markers] { marker-start: none !important; marker-mid: none !important; marker-end: none !important }");
+  }
+
   if (rules.length === 0) return;
 
   const styleEl = document.createElementNS("http://www.w3.org/2000/svg", "style");
@@ -224,8 +284,9 @@ export function MermaidPreview() {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [parseError, setParseError] = useState<string | null>(null);
-  const malformedAnnotations = useMemo(() => parseAnnotations(code).malformed, [code]);
+  const { annotations, malformed: malformedAnnotations } = useMemo(() => parseAnnotations(code), [code]);
   const generationRef = useRef(0);
+  const mountedEdges = useRef<PreviewEdge[] | null>(null);
 
   // Zoom/pan state
   const [zoom, setZoom] = useState(1);
@@ -287,6 +348,19 @@ export function MermaidPreview() {
   // Mermaid render effect
   useEffect(() => {
     const generation = ++generationRef.current;
+    const needsEdges = !!styleOverridesJson || annotations.some(ann => ann.kind === "edge" && ann.style);
+    function applyStyles(svg: SVGSVGElement, edges: PreviewEdge[] | null) {
+      const topology = edges ?? [];
+      applyStylesToSvg(svg, stylesFromCodeAndSidecar(code, styleOverridesJson, topology), topology);
+    }
+    const mounted = containerRef.current;
+    const svg = mounted?.querySelector("svg");
+    if (svg && mounted?.dataset.exportPreview === code && (mountedEdges.current || !needsEdges)) {
+      applyStyles(svg, mountedEdges.current);
+      setParseError(null);
+      setError(null);
+      return;
+    }
 
     const timer = setTimeout(async () => {
       if (!code.trim() || !containerRef.current) return;
@@ -299,7 +373,10 @@ export function MermaidPreview() {
         if (generation !== generationRef.current) return;
 
         const id = `mermaid-${++renderCounter}`;
-        const { svg } = await mermaid.render(id, renderCode);
+        const { svg, diagramType } = await mermaid.render(id, renderCode);
+        const edges = needsEdges
+          ? await previewEdgeTopology(mermaid, renderCode, diagramType)
+          : null;
 
         if (generation !== generationRef.current) return;
 
@@ -326,8 +403,8 @@ export function MermaidPreview() {
           // Apply style overrides to the rendered SVG (sidecar JSON + code annotations)
           const svgEl = containerRef.current.querySelector("svg");
           if (svgEl) {
-            const styles = stylesFromCodeAndSidecar(code, styleOverridesJson);
-            applyStylesToSvg(svgEl, styles);
+            mountedEdges.current = edges;
+            applyStyles(svgEl, edges);
             containerRef.current.dataset.exportPreview = code;
           }
 
@@ -344,30 +421,7 @@ export function MermaidPreview() {
     }, 300);
 
     return () => clearTimeout(timer);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- styleOverridesJson intentionally excluded; style-only updates handled by dedicated effect below
-  }, [code, setError]);
-
-  // Re-apply styles when code or styleOverrides changes without re-rendering the diagram
-  useEffect(() => {
-    if (!containerRef.current) return;
-    const svgEl = containerRef.current.querySelector("svg");
-    if (!svgEl) return;
-
-    const styles = stylesFromCodeAndSidecar(code, styleOverridesJson);
-    const hasAnyStyles =
-      !!styles.globalNode ||
-      !!styles.globalEdge ||
-      (!!styles.nodes && Object.keys(styles.nodes).length > 0) ||
-      (!!styles.edges && Object.keys(styles.edges).length > 0);
-
-    if (hasAnyStyles) {
-      applyStylesToSvg(svgEl, styles);
-    } else {
-      // Nothing to apply — strip any previously injected style element
-      const existingStyle = svgEl.querySelector("style[data-eulard-styles]");
-      if (existingStyle) existingStyle.remove();
-    }
-  }, [code, styleOverridesJson]);
+  }, [code, styleOverridesJson, annotations, setError]);
 
   // Zoom helpers
   const clampZoom = useCallback((z: number) => {
@@ -622,13 +676,27 @@ export function MermaidPreview() {
   );
 }
 
+function mergeObjectStyles<T extends object>(
+  legacy: Record<string, T> = {}, fromCode: Record<string, T> = {}
+): Record<string, T> {
+  const merged = new Map(Object.entries(legacy));
+  for (const [key, fields] of Object.entries(fromCode)) {
+    const inherited = merged.get(key);
+    // Apply code after every legacy key, including another name for the same link.
+    merged.delete(key);
+    merged.set(key, { ...inherited, ...fields });
+  }
+  return Object.fromEntries(merged);
+}
+
 /**
  * Build a DiagramStyles view from legacy sidecar JSON, then layer code
  * annotations on top.
  */
 export function stylesFromCodeAndSidecar(
   code: string,
-  styleOverridesJson: string | null
+  styleOverridesJson: string | null,
+  edges: readonly PreviewEdge[] = []
 ): DiagramStyles {
   const result: DiagramStyles = {};
   if (styleOverridesJson) {
@@ -643,11 +711,11 @@ export function stylesFromCodeAndSidecar(
     }
   }
 
-  const codeStyles = stylesFromCode(code);
+  const codeStyles = stylesFromCode(code, edges.map(edge => edgeAnnotationKey(edge.start, edge.end)));
   return {
     globalNode: { ...result.globalNode, ...codeStyles.globalNode },
     globalEdge: { ...result.globalEdge, ...codeStyles.globalEdge },
-    nodes: { ...result.nodes, ...codeStyles.nodes },
-    edges: { ...result.edges, ...codeStyles.edges },
+    nodes: mergeObjectStyles(result.nodes, codeStyles.nodes),
+    edges: mergeObjectStyles(result.edges, codeStyles.edges),
   };
 }

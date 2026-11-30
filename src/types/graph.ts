@@ -38,6 +38,7 @@ export interface GraphEdge {
   label?: string;
   type: MermaidEdgeType;
   style?: EdgeStyleOverride;
+  annotationExtra?: Record<string, string>;
 }
 
 export interface GraphSubgraph {

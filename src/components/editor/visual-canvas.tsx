@@ -19,7 +19,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useDiagramStore } from "@/stores/diagram-store";
 import { matchesShortcut } from "@/hooks/use-keyboard-shortcuts";
-import { parallelEdgeKeys } from "@/lib/graph-operations";
+import { applyAddEdges, parallelEdgeKeys } from "@/lib/graph-operations";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
 import { graphToReactFlow } from "@/lib/parser/graph-to-reactflow";
 import { graphToMermaid } from "@/lib/parser/graph-to-mermaid";
@@ -214,24 +214,8 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
       if (!connection.source || !connection.target) return;
       if (connection.source === connection.target) return;
 
-      const exists = graphRef.current.edges.some(
-        (e) => e.source === connection.source && e.target === connection.target
-      );
-      if (exists) return;
-
-      const updated: FlowchartGraph = {
-        ...graphRef.current,
-        edges: [
-          ...graphRef.current.edges,
-          {
-            id: `e_user_${Date.now()}`,
-            source: connection.source,
-            target: connection.target,
-            type: "arrow",
-          },
-        ],
-      };
-      syncGraphToCode(updated);
+      const result = applyAddEdges(graphRef.current, [connection]);
+      if (result.ok) syncGraphToCode(result.graph);
     },
     [isLocked, syncGraphToCode]
   );
