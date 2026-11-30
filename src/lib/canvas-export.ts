@@ -46,6 +46,7 @@ export function canvasSvg(root: HTMLElement): SVGSVGElement {
       ...attrs, x: box.x + inset, y: box.y + inset,
       width: Math.max(0, box.width - 2 * inset), height: Math.max(0, box.height - 2 * inset),
       rx, ry, "stroke-width": stroke,
+      ...(css.borderTopStyle === "dashed" ? { "stroke-dasharray": `${3 * stroke} ${2 * stroke}` } : {}),
     }));
     if (css.borderTopStyle === "double") {
       draw(border / 6, border / 3);
@@ -88,6 +89,12 @@ export function canvasSvg(root: HTMLElement): SVGSVGElement {
     }
   }
 
+  // Draw outer and nested groups beneath their routes and child shapes.
+  for (const group of viewport.querySelectorAll<HTMLElement>("[data-export-group]")) {
+    roundedBox(group);
+    const title = group.querySelector<HTMLElement>("[data-export-group-label]");
+    if (title) label(title);
+  }
   for (const path of viewport.querySelectorAll<SVGPathElement>(".react-flow__edge-path")) {
     bounds(path.getBoundingClientRect());
     const css = getComputedStyle(path);
@@ -99,6 +106,7 @@ export function canvasSvg(root: HTMLElement): SVGSVGElement {
     }));
   }
   for (const node of viewport.querySelectorAll<HTMLElement>(".react-flow__node")) {
+    if (node.querySelector("[data-export-group]")) continue;
     const name = node.querySelector<HTMLElement>("[data-export-node-label]");
     if (!name?.parentElement) throw new Error("Finish editing the node label before exporting.");
     // React Flow paints the outer wrapper as well as the inner custom shape.
