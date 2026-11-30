@@ -45,8 +45,12 @@ it.each([true, false])("joins Mermaid paths and labels to parsed edges with html
     expect(styledIds("stroke: orange")).toEqual(["named"]);
     const label = svg.querySelector('.edgeLabel [data-id="named"]')!;
     expect(label.querySelector(htmlLabels ? "span" : "text tspan")).toBeTruthy();
+    const nextRender = svg.cloneNode(true) as SVGSVGElement;
+    nextRender.removeAttribute("data-eulard-style-scope");
     for (const property of ["color: green", "font-size: 18px", "font-family: Georgia"]) {
       expect([...new Set(styledIds(property))]).toEqual(["named"]);
+      const rule = rules.split("\n").find(rule => rule.includes(property))!;
+      expect(nextRender.querySelector(rule.split("{")[0])).toBeNull();
     }
     expect(styledIds("stroke: teal")).toEqual(["L_A_B_3"]);
     expect(styledIds("stroke: purple")).toEqual(["L_C_D_2"]);

@@ -23,6 +23,7 @@ import {
 
 let mermaidInstance: typeof import("mermaid") | null = null;
 let renderCounter = 0;
+let styleScopeCounter = 0;
 const originalViewBoxes = new WeakMap<SVGSVGElement, string>();
 
 const MIN_ZOOM = 0.1;
@@ -141,7 +142,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       nodeRectRules.push(`stroke: ${sanitizeCssValue(gNode.borderColor)} !important`);
     if (nodeRectRules.length > 0) {
       rules.push(
-        `.node rect, .node polygon, .node circle, .node ellipse, .node path { ${nodeRectRules.join("; ")} }`
+        `.node :is(rect, polygon, circle, ellipse, path) { ${nodeRectRules.join("; ")} }`
       );
     }
 
@@ -153,7 +154,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       nodeLabelRules.push(`color: ${sanitizeCssValue(gNode.fontColor)} !important; fill: ${sanitizeCssValue(gNode.fontColor)} !important`);
     if (nodeLabelRules.length > 0) {
       rules.push(
-        `.node .nodeLabel, .node .label { ${nodeLabelRules.join("; ")} }`
+        `.node :is(.nodeLabel, .label) { ${nodeLabelRules.join("; ")} }`
       );
     }
   }
@@ -172,8 +173,8 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
     if (color && isLineColor(color)) {
       rules.push(
         `[data-default-stroke] { stroke: ${color} !important }`,
-        `marker path:not([fill]), .arrowheadPath:not([fill]) { fill: ${color} !important }`,
-        `marker path:not([stroke]), .arrowheadPath:not([stroke]) { stroke: ${color} !important }`
+        `:is(marker path, .arrowheadPath):not([fill]) { fill: ${color} !important }`,
+        `:is(marker path, .arrowheadPath):not([stroke]) { stroke: ${color} !important }`
       );
     }
     if (gEdge.lineThickness != null) {
@@ -188,7 +189,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       edgeLabelRules.push(`color: ${sanitizeCssValue(gEdge.fontColor)} !important; fill: ${sanitizeCssValue(gEdge.fontColor)} !important`);
     if (edgeLabelRules.length > 0) {
       rules.push(
-        `.edgeLabel, .edgeLabel .label, .edgeLabel :is(span, text, tspan) { ${edgeLabelRules.join("; ")} }`
+        `:is(.edgeLabel, .edgeLabel .label, .edgeLabel span, .edgeLabel text, .edgeLabel tspan) { ${edgeLabelRules.join("; ")} }`
       );
     }
   }
@@ -206,7 +207,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
         rectRules.push(`stroke: ${sanitizeCssValue(ns.borderColor)} !important`);
       if (rectRules.length > 0) {
         rules.push(
-          `g[id*="flowchart-${safeNodeId}-"] rect, g[id*="flowchart-${safeNodeId}-"] polygon, g[id*="flowchart-${safeNodeId}-"] circle, g[id*="flowchart-${safeNodeId}-"] ellipse { ${rectRules.join("; ")} }`
+          `g[id*="flowchart-${safeNodeId}-"] :is(rect, polygon, circle, ellipse) { ${rectRules.join("; ")} }`
         );
       }
 
@@ -218,7 +219,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
         labelRules.push(`color: ${sanitizeCssValue(ns.fontColor)} !important; fill: ${sanitizeCssValue(ns.fontColor)} !important`);
       if (labelRules.length > 0) {
         rules.push(
-          `g[id*="flowchart-${safeNodeId}-"] .nodeLabel, g[id*="flowchart-${safeNodeId}-"] .label { ${labelRules.join("; ")} }`
+          `g[id*="flowchart-${safeNodeId}-"] :is(.nodeLabel, .label) { ${labelRules.join("; ")} }`
         );
       }
     }
@@ -279,7 +280,11 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
 
   const styleEl = document.createElementNS("http://www.w3.org/2000/svg", "style");
   styleEl.setAttribute("data-eulard-styles", "true");
-  styleEl.textContent = rules.join("\n");
+  // SVG styles participate in document CSS. Keep the currently displayed
+  // diagram from styling Mermaid's temporary SVG while it measures the next one.
+  const scope = String(++styleScopeCounter);
+  svgEl.setAttribute("data-eulard-style-scope", scope);
+  styleEl.textContent = rules.map(rule => `[data-eulard-style-scope="${scope}"] ${rule}`).join("\n");
   svgEl.prepend(styleEl);
 
   // Mermaid sizes the viewport before Eulard applies the requested typeface.
