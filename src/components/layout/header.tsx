@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { useSession, signOut } from "next-auth/react";
-import { discardLocalDraft, useDiagramStore } from "@/stores/diagram-store";
+import { useDiagramStore } from "@/stores/diagram-store";
 import { Save, MessageSquare, Settings, Share2, LogOut, Shield, User, PanelLeftClose, PanelLeftOpen, Code, CodeXml } from "lucide-react";
 import { Toolbar } from "@/components/editor/toolbar";
 import { SettingsModal } from "./settings-modal";
@@ -210,8 +210,9 @@ export function Header({ onToggleChat, chatOpen, onToggleSidebar, sidebarOpen, o
           }}>Download draft</button>
           <button className="underline" onClick={() => {
             if (diagramId && window.confirm("Discard these unsaved edits and load the saved diagram?")) {
-              discardLocalDraft(diagramId);
-              window.location.reload();
+              void useDiagramStore.getState().loadDiagram(diagramId, true).catch(() => {
+                window.alert("Could not load the saved diagram. Your draft is still here.");
+              });
             }
           }}>Discard and reload</button>
         </div>

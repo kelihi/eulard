@@ -55,7 +55,7 @@ interface DiagramStore {
   undo: () => void;
   redo: () => void;
 
-  loadDiagram: (id: string) => Promise<void>;
+  loadDiagram: (id: string, discardDraft?: boolean) => Promise<void>;
   loadDiagrams: () => Promise<void>;
   saveDiagram: (keepalive?: boolean) => Promise<void>;
   createDiagram: (folderId?: string) => Promise<string>;
@@ -121,14 +121,6 @@ export function backUpDrafts() {
     if (entries.size) sessionStorage.setItem(backupKey, JSON.stringify({ account: editorAccount, drafts: [...entries] }));
     else sessionStorage.removeItem(backupKey);
   } catch { /* Continue to keep the in-memory draft. */ }
-}
-
-export function discardLocalDraft(id: string) {
-  drafts.delete(id);
-  if (useDiagramStore.getState().diagram?.id === id) {
-    useDiagramStore.setState({ isDirty: false, saveError: null });
-  }
-  backUpDrafts();
 }
 
 export function hasUnsavedDrafts() {
@@ -350,18 +342,24 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     scheduleSave(get);
   },
 
-  loadDiagram: async (id: string) => {
+  loadDiagram: async (id: string, discardDraft = false) => {
     const load = ++latestLoad;
+    if (discardDraft && get().diagram?.id === id) {
+      if (saveTimeout) clearTimeout(saveTimeout);
+      await pendingSave;
+    }
     const res = await fetch(`/api/diagrams/${id}`);
     if (!res.ok) throw new Error(`Failed to load diagram (${res.status})`);
     const data = (await res.json()) as DiagramState;
     if (load !== latestLoad) return;
-    if (get().diagram?.id === id && get().isDirty) return;
-    await get().flushSave();
+    if (!discardDraft) {
+      if (get().diagram?.id === id && get().isDirty) return;
+      await get().flushSave();
+    }
     if (load !== latestLoad) return;
 
     const previous = get();
-    if (previous.diagram && previous.isDirty) {
+    if (previous.diagram && previous.diagram.id !== id && previous.isDirty) {
       const { id, title, code, revision } = previous.diagram;
       drafts.set(id, { diagram: { title, code, revision }, saveError: previous.saveError });
     }
@@ -375,7 +373,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
       styleOverrides: data.styleOverrides,
     });
 
-    const cached = drafts.get(id);
+    const cached = discardDraft ? undefined : drafts.get(id);
     const draft = cached?.diagram.title === data.title && cached.diagram.code === migratedCode ? undefined : cached;
     drafts.delete(id);
     const diagram: DiagramState = {
