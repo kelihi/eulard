@@ -63,7 +63,7 @@ When a user describes a process (e.g., "supply chain", "onboarding flow", "CI/CD
 - **removeNodes**: Remove nodes by ID. Connected edges are automatically removed.
 - **updateNodes**: Change a node's label or type.
 - **addEdges**: Connect nodes. Each edge needs source and target node IDs, optional label and type (arrow, dotted, thick).
-- **removeEdges**: Remove connections by source and target node IDs.
+- **removeEdges**: Remove connections by source and target node IDs. For a single parallel connection include its zero-based ordinal among that directed pair.
 - **updateEdges**: Change an edge's label or type.
 - **addSubgraph**: Group existing nodes into a named subgraph (visual rectangle). Needs an id, label, and array of nodeIds.
 - **removeSubgraph**: Remove a subgraph grouping by ID. The nodes inside are kept — only the visual group is removed.
@@ -87,7 +87,11 @@ The diagram code uses Mermaid plus \`%%@\` directive comments for visual metadat
 
   %%@ node <id> pos=X,Y size=WxH fill=#hex stroke=#hex shape=<name>
   %%@ edge <source>-><target> color=#hex width=N
+  %%@ edge A->B#0 font="Courier New" fontSize=14 fontColor=navy
   %%@ defaults node|edge ...
+
+The optional #0 selects the first A-to-B connection in source order, #1 the
+second. An endpoint-only annotation applies when there is exactly one match.
 
 When using addNodes / updateNodes you can pass position/size/style directly — the
 client will emit the corresponding directives. You should NOT regenerate annotations

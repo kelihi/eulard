@@ -7,6 +7,7 @@ import type {
   MermaidEdgeType,
   NodeStyleOverride,
 } from "@/types/graph";
+import { edgeAnnotationKey, edgesByEndpoint } from "./parser/annotations";
 
 // --- Result type ---
 
@@ -56,6 +57,7 @@ export interface EdgeInput {
 export interface EdgeIdentifier {
   source: string;
   target: string;
+  ordinal?: number;
 }
 
 export interface EdgeUpdate {
@@ -230,19 +232,24 @@ export function applyRemoveEdges(
   graph: FlowchartGraph,
   edgePairs: EdgeIdentifier[]
 ): GraphResult {
-  const removeSet = new Set(
-    edgePairs.map((e) => `${e.source}->${e.target}`)
-  );
-
-  const newEdges = graph.edges.filter(
-    (e) => !removeSet.has(`${e.source}->${e.target}`)
-  );
+  const pairs = edgesByEndpoint(graph.edges);
+  const removeSet = new Set<GraphEdge>();
+  for (const { source, target, ordinal } of edgePairs) {
+    const pair = pairs.get(edgeAnnotationKey(source, target)) ?? [];
+    if (ordinal === undefined) {
+      for (const edge of pair) removeSet.add(edge);
+    } else {
+      const edge = pair[ordinal];
+      if (!edge) return { ok: false, error: `No edge matches ${edgeAnnotationKey(source, target, ordinal)}.` };
+      removeSet.add(edge);
+    }
+  }
 
   return {
     ok: true,
     graph: {
       ...graph,
-      edges: newEdges,
+      edges: graph.edges.filter(edge => !removeSet.has(edge)),
     },
   };
 }

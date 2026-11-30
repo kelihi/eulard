@@ -9,6 +9,9 @@ import { migrateSidecarDraft } from "@/lib/parser/migrate-sidecar";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
 import { graphToMermaid } from "@/lib/parser/graph-to-mermaid";
 import {
+  edgesByEndpoint,
+  parseEdgeAnnotationKey,
+  resolveEdgeAnnotation,
   upsertDefaultsAnnotation,
   stylesFromCode,
 } from "@/lib/parser/annotations";
@@ -241,12 +244,13 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     if (!diagram) return;
     const graph = mermaidToGraph(diagram.code);
     if (!graph) return;
-    const [source, target] = sourceTarget.split("->");
-    const matches = graph.edges.filter((edge) => edge.source === source && edge.target === target);
-    if (matches.length !== 1) return;
+    const selector = parseEdgeAnnotationKey(sourceTarget);
+    if (!selector) return;
+    const match = resolveEdgeAnnotation(edgesByEndpoint(graph.edges), selector);
+    if (!match) return;
     const updated = {
       ...graph,
-      edges: graph.edges.map((edge) => edge === matches[0] ? { ...edge, style } : edge),
+      edges: graph.edges.map((edge) => edge === match ? { ...edge, style } : edge),
     };
     const code = graphToMermaid(updated);
     get().setCode(code);

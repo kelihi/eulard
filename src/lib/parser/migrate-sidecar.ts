@@ -78,7 +78,7 @@ export function migrateSidecarDraft({ code, positions, styleOverrides }: Sidecar
     const validEdges = Object.entries(legacy.edges ?? {}).every(([key, legacyStyle]) => {
       const edge = graph.edges.find(e => e.id === key || `${e.source}->${e.target}` === key);
       if (!edge || graph.edges.filter(e => e.source === edge.source && e.target === edge.target).length !== 1) return false;
-      const style = missing(legacyStyle, current.edges?.[`${edge.source}->${edge.target}`]);
+      const style = missing(legacyStyle, edge.style);
       if (style) edgeAnnotations.push({ kind: "edge", source: edge.source, target: edge.target, style });
       return true;
     });

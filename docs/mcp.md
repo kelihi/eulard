@@ -29,6 +29,19 @@ A client that inherits both variables from its host environment can use the foll
 
 For a `revision_conflict`, read the latest document and reconcile the intended edit before submitting a new base revision. A connection failure can occur after a write has committed. Check the diagram or browse recent creations before retrying. Source export is text-only. A successful save confirms storage, not Mermaid syntax or image rendering.
 
+## Styling parallel flowchart connections
+
+An edge annotation targets the only connection with its directed endpoints. When a pair has multiple connections, add its zero-based occurrence in Mermaid source order. For example, this styles the label and line of the second connection.
+
+```mermaid
+flowchart LR
+    A -->|request| B
+    A -->|retry| B
+    %%@ edge A->B#1 color=purple width=3 font="Courier New" fontSize=14 fontColor=navy
+```
+
+Canvas and chat topology edits update the occurrence as links are added, reordered or removed. When replacing the source directly, update the occurrence if the order within that pair changes. An unqualified annotation on a parallel pair stays inactive.
+
 ## REST and recovery
 
 Diagram create, read and update return `revision`. `PUT /api/diagrams/{id}` accepts an optional `baseRevision`. A stale conditional write returns HTTP 409 with `currentRevision`. Existing clients omitting the precondition keep their previous write behavior. Matching content produces the same revision. Changes to title, source or either legacy visual metadata field affect it. Moving the diagram or changing organization sharing preserves it.

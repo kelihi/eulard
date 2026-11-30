@@ -4,9 +4,8 @@ import type {
   GraphEdge,
   GraphSubgraph,
   NodeStyleOverride,
-  EdgeStyleOverride,
 } from "@/types/graph";
-import { parseAnnotations, serializeAnnotation } from "./annotations";
+import { edgesByEndpoint, parseAnnotations, resolveEdgeAnnotation, serializeAnnotation } from "./annotations";
 import type { NodeAnnotation, EdgeAnnotation } from "@/types/annotations";
 
 /**
@@ -76,9 +75,12 @@ export function graphToMermaid(graph: FlowchartGraph): string {
     const ann = nodeAnnotation(node, !!node.hasExplicitPosition || emitPositions);
     if (ann) annotationLines.push(`    ${serializeAnnotation(ann)}`);
   }
-  for (const edge of graph.edges) {
-    const ann = edgeAnnotation(edge);
-    if (ann) annotationLines.push(`    ${serializeAnnotation(ann)}`);
+  const pairs = edgesByEndpoint(graph.edges);
+  for (const pair of pairs.values()) {
+    pair.forEach((edge, index) => {
+      const ann = edgeAnnotation(edge, pair.length > 1 ? index : undefined);
+      if (ann) annotationLines.push(`    ${serializeAnnotation(ann)}`);
+    });
   }
   if (annotationLines.length > 0) {
     lines.push(...annotationLines);
@@ -87,17 +89,12 @@ export function graphToMermaid(graph: FlowchartGraph): string {
   if (graph.passthrough?.length) {
     const original = graph.linkStyleEdgeOrder;
     const indices = new Map(graph.edges.map((edge, index) => [edge.id, index]));
-    const endpointCounts = new Map<string, number>();
-    for (const edge of graph.edges) {
-      const key = `${edge.source}->${edge.target}`;
-      endpointCounts.set(key, (endpointCounts.get(key) ?? 0) + 1);
-    }
     for (const line of graph.passthrough) {
       // A retained style had no unique target when parsed. After a deletion
       // or insertion, preserve the text without activating it on a new target.
       if (/^\s*%%@\s+edge\s/.test(line)) {
         const ann = parseAnnotations(line).annotations[0];
-        if (ann?.kind === "edge" && ann.style && endpointCounts.get(`${ann.source}->${ann.target}`) === 1) {
+        if (ann?.kind === "edge" && resolveEdgeAnnotation(pairs, ann)) {
           lines.push(line.replace("%%@", "%% %%@"));
           continue;
         }
@@ -191,14 +188,15 @@ function nodeAnnotation(
   return ann;
 }
 
-function edgeAnnotation(edge: GraphEdge): EdgeAnnotation | null {
-  if (!edge.style) return null;
-  const hasStyle = Object.values(edge.style).some((v) => v != null && v !== "");
-  if (!hasStyle) return null;
+function edgeAnnotation(edge: GraphEdge, ordinal?: number): EdgeAnnotation | null {
+  const hasStyle = Object.values(edge.style ?? {}).some((v) => v != null && v !== "");
+  if (!hasStyle && !edge.annotationExtra) return null;
   return {
     kind: "edge",
     source: edge.source,
     target: edge.target,
-    style: edge.style as EdgeStyleOverride,
+    ordinal,
+    style: edge.style,
+    extra: edge.annotationExtra,
   };
 }

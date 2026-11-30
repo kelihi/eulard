@@ -91,6 +91,7 @@ export const removeEdgesSchema = z.object({
     z.object({
       source: z.string().describe("Source node ID"),
       target: z.string().describe("Target node ID"),
+      ordinal: z.number().int().nonnegative().optional().describe("Zero-based occurrence among these directed endpoints. Omit to remove all matching connections."),
     })
   ),
 });

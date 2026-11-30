@@ -44,6 +44,15 @@ describe("editor saves", () => {
     expect(store().diagram?.code).toContain("%%@ edge A->B color=green");
     expect(store().diagram?.code).toContain("linkStyle 1 stroke:purple");
   });
+  it("updates and clears only the qualified parallel connection", async () => {
+    const code = ["flowchart LR", "A --> B", "A --> B", "%%@ edge A->B#0 color=red", "%%@ edge A->B#1 color=blue"].join("\n");
+    fetchMock.mockResolvedValueOnce(Response.json(diagram("qualified", code)));
+    await store().loadDiagram("qualified");
+    store().setEdgeStyle("A->B#1", { fontSize: 16 });
+    expect(store().getCodeStyles().edges).toEqual({ "A->B#0": { lineColor: "red" }, "A->B#1": { fontSize: 16 } });
+    store().setEdgeStyle("A->B#1", {});
+    expect(store().getCodeStyles().edges).toEqual({ "A->B#0": { lineColor: "red" } });
+  });
   it("keeps edits made during a slow save and writes them using the returned revision", async () => {
     const first = diagram("slow");
     let finish!: (response: Response) => void;
