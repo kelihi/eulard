@@ -14,6 +14,18 @@ export type GraphResult =
   | { ok: true; graph: FlowchartGraph }
   | { ok: false; error: string };
 
+/** Endpoint annotations cannot address one member of a parallel pair. */
+export function parallelEdgeKeys(edges: GraphEdge[]): Set<string> {
+  const seen = new Set<string>();
+  const parallel = new Set<string>();
+  for (const edge of edges) {
+    const key = `${edge.source}->${edge.target}`;
+    if (seen.has(key)) parallel.add(key);
+    seen.add(key);
+  }
+  return parallel;
+}
+
 // --- Input types ---
 
 export interface NodeInput {

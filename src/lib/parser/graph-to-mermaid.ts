@@ -68,7 +68,7 @@ export function graphToMermaid(graph: FlowchartGraph): string {
     }
   }
 
-  // Membership is explicit above. Keep edge order stable for linkStyle indices.
+  // The emitted order here determines Mermaid's zero-based linkStyle indices.
   for (const edge of graph.edges) lines.push(`    ${edgeToMermaid(edge)}`);
 
   const annotationLines: string[] = [];
@@ -85,7 +85,24 @@ export function graphToMermaid(graph: FlowchartGraph): string {
   }
 
   if (graph.passthrough?.length) {
-    lines.push(...graph.passthrough);
+    const original = graph.linkStyleEdgeOrder;
+    const indices = new Map(graph.edges.map((edge, index) => [edge.id, index]));
+    for (const line of graph.passthrough) {
+      const selector = original && /^(\s*linkStyle\s+)(\d+(?:[ \t]*,[ \t]*\d+)*)(?=[\s;]|$)/.exec(line);
+      if (!selector || !original) {
+        lines.push(line);
+        continue;
+      }
+      const targets = selector[2].split(",").map(Number);
+      const remaining = targets.map((index) => indices.get(original[index]))
+        .filter((index): index is number => index !== undefined);
+      if (!remaining.length) continue;
+      if (remaining.length === targets.length && remaining.every((index, i) => index === targets[i])) {
+        lines.push(line);
+      } else {
+        lines.push(selector[1] + remaining.join(",") + line.slice(selector[0].length));
+      }
+    }
   }
 
   for (const group of graph.subgraphs) {

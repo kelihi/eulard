@@ -242,11 +242,11 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     const graph = mermaidToGraph(diagram.code);
     if (!graph) return;
     const [source, target] = sourceTarget.split("->");
+    const matches = graph.edges.filter((edge) => edge.source === source && edge.target === target);
+    if (matches.length !== 1) return;
     const updated = {
       ...graph,
-      edges: graph.edges.map((e) =>
-        e.source === source && e.target === target ? { ...e, style } : e
-      ),
+      edges: graph.edges.map((edge) => edge === matches[0] ? { ...edge, style } : edge),
     };
     const code = graphToMermaid(updated);
     get().setCode(code);
