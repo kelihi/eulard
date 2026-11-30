@@ -9,7 +9,7 @@ import { migrateSidecarDraft } from "@/lib/parser/migrate-sidecar";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
 import { graphToMermaid } from "@/lib/parser/graph-to-mermaid";
 import {
-  serializeAnnotation,
+  upsertDefaultsAnnotation,
   stylesFromCode,
 } from "@/lib/parser/annotations";
 
@@ -134,35 +134,6 @@ function scheduleSave(get: () => DiagramStore) {
   saveTimeout = setTimeout(() => {
     get().saveDiagram();
   }, 1000);
-}
-
-/**
- * Insert (or replace) a `%%@ defaults <scope> ...` directive in `code`.
- * If a matching defaults line already exists, it is replaced in place;
- * otherwise we insert it directly after the diagram header (line 0).
- */
-function upsertDefaultsAnnotation(
-  code: string,
-  scope: "node" | "edge",
-  style: NodeStyleOverride | EdgeStyleOverride
-): string {
-  const lines = code.split("\n");
-  const re = new RegExp(`^\\s*%%@\\s+defaults\\s+${scope}\\b`);
-  const idx = lines.findIndex((l) => re.test(l));
-  const isEmpty =
-    !style ||
-    Object.values(style).every((v) => v == null || v === "");
-  if (isEmpty) {
-    if (idx !== -1) lines.splice(idx, 1);
-    return lines.join("\n");
-  }
-  const newLine = `    ${serializeAnnotation({ kind: "defaults", scope, style })}`;
-  if (idx === -1) {
-    lines.splice(1, 0, newLine);
-  } else {
-    lines[idx] = newLine;
-  }
-  return lines.join("\n");
 }
 
 export const useDiagramStore = create<DiagramStore>((set, get) => ({

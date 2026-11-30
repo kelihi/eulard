@@ -13,12 +13,22 @@ import type {
 
 const DIRECTIVE_RE = /^\s*%%@\s+(.+?)\s*$/;
 
+// Mermaid frontmatter can contain directive-looking text in YAML block scalars.
+function diagramStartLine(lines: string[]): number {
+  const first = lines.findIndex(line => line.trim() !== "");
+  if (first < 0 || lines[first].trim() !== "---") return 0;
+  const end = lines.findIndex((line, i) => i > first && line.trimEnd() === "---");
+  return end === -1 ? lines.length : end + 1;
+}
+
 export function parseAnnotations(code: string): AnnotationParseResult {
   const annotations: Annotation[] = [];
   const malformed: AnnotationParseResult["malformed"] = [];
   const lines = code.split("\n");
 
+  const start = diagramStartLine(lines);
   lines.forEach((line, idx) => {
+    if (idx < start) return;
     const m = line.match(DIRECTIVE_RE);
     if (!m) return;
     const body = m[1];
@@ -72,7 +82,7 @@ function tokenize(body: string): string[] {
   const tokens: string[] = [];
   let i = 0;
   while (i < body.length) {
-    while (i < body.length && body[i] === " ") i++;
+    while (i < body.length && (body[i] === " " || body[i] === "\t")) i++;
     if (i >= body.length) break;
     if (body[i] === '"') {
       const end = body.indexOf('"', i + 1);
@@ -81,7 +91,7 @@ function tokenize(body: string): string[] {
       i = end + 1;
     } else {
       let buf = "";
-      while (i < body.length && body[i] !== " ") {
+      while (i < body.length && body[i] !== " " && body[i] !== "\t") {
         if (body[i] === '"') {
           const end = body.indexOf('"', i + 1);
           if (end === -1) throw new Error("unterminated quoted value");
@@ -274,18 +284,72 @@ function serializeEdgeAnnotation(ann: EdgeAnnotation): string {
   return parts.join(" ");
 }
 
+function defaultsFields(scope: DefaultsAnnotation["scope"], style: NodeStyleOverride & EdgeStyleOverride) {
+  const fields: Record<string, string | number | undefined> = {
+    font: style.fontFamily, size: style.fontSize, color: style.fontColor,
+  };
+  if (scope === "node") {
+    fields.fill = style.backgroundColor;
+    fields.stroke = style.borderColor;
+  } else {
+    fields.lineColor = style.lineColor;
+    fields.lineWidth = style.lineThickness;
+  }
+  return fields;
+}
+
 function serializeDefaultsAnnotation(ann: DefaultsAnnotation): string {
-  const parts: string[] = ["%%@", "defaults", ann.scope];
-  const style = ann.style as NodeStyleOverride & EdgeStyleOverride;
-  if (style.fontFamily) parts.push(`font=${quoteIfNeeded(style.fontFamily)}`);
-  if (style.fontSize) parts.push(`size=${style.fontSize}`);
-  if (style.fontColor) parts.push(`color=${quoteIfNeeded(style.fontColor)}`);
-  if (ann.scope === "node" && style.backgroundColor) parts.push(`fill=${quoteIfNeeded(style.backgroundColor)}`);
-  if (ann.scope === "node" && style.borderColor) parts.push(`stroke=${quoteIfNeeded(style.borderColor)}`);
-  if (ann.scope === "edge" && style.lineColor) parts.push(`lineColor=${quoteIfNeeded(style.lineColor)}`);
-  if (ann.scope === "edge" && style.lineThickness) parts.push(`lineWidth=${style.lineThickness}`);
+  const parts = ["%%@", "defaults", ann.scope];
+  for (const [key, value] of Object.entries(defaultsFields(ann.scope, ann.style))) {
+    if (value) parts.push(`${key}=${quoteIfNeeded(String(value))}`);
+  }
   for (const [k, v] of Object.entries(ann.extra ?? {})) parts.push(`${k}=${quoteIfNeeded(v)}`);
   return parts.join(" ");
+}
+
+/** Edit the effective value of each field, retaining the surrounding authored source. */
+export function upsertDefaultsAnnotation(code: string, scope: DefaultsAnnotation["scope"], style: DefaultsAnnotation["style"]): string {
+  const lines = code.split(/(?<=\n)/);
+  const start = diagramStartLine(lines);
+  if (start === lines.length) return code;
+  const desired = defaultsFields(scope, style);
+  const seen = new Set<string>();
+
+  // The last occurrence wins. Removing a field must remove its shadowed values too.
+  for (let i = lines.length - 1; i >= start; i--) {
+    if (!lines[i].trimStart().startsWith("%%@")) continue;
+    const ann = parseAnnotations(lines[i]).annotations[0];
+    if (ann?.kind !== "defaults" || ann.scope !== scope) continue;
+    const current = defaultsFields(scope, ann.style);
+    const updated = lines[i].replace(/([ \t]+)((?:[^ \t\r\n"]+|"[^"\r\n]*")+)/g, (raw, space, token: string) => {
+      const key = token.replaceAll('"', "").split("=", 1)[0];
+      if (!token.includes("=") || !Object.hasOwn(desired, key)) return raw;
+      const value = desired[key];
+      if (!value) return "";
+      if (seen.has(key) || current[key] === value) return raw;
+      return space + key + "=" + quoteIfNeeded(String(value));
+    });
+    for (const key of Object.keys(current)) {
+      if (current[key] !== undefined) seen.add(key);
+    }
+    if (updated !== lines[i] && /^\s*%%@\s+defaults\s+(?:node|edge)\s*$/.test(updated)) {
+      if (i > 0 && !lines[i].endsWith("\n")) lines[i - 1] = lines[i - 1].replace(/\r?\n$/, "");
+      lines[i] = "";
+    } else {
+      lines[i] = updated;
+    }
+  }
+
+  const additions = Object.entries(desired)
+    .filter(([key, value]) => value && !seen.has(key))
+    .map(([key, value]) => `${key}=${quoteIfNeeded(String(value))}`);
+  const result = lines.join("");
+  if (!additions.length) return result;
+  // Append in the diagram body without assuming a header type, line number or line ending.
+  const newline = code.match(/\r?\n/)?.[0] ?? "\n";
+  const directive = `    %%@ defaults ${scope} ${additions.join(" ")}`;
+  if (!result) return directive;
+  return result.endsWith("\n") ? result + directive + newline : result + newline + directive;
 }
 
 function quoteIfNeeded(value: string): string {

@@ -26,6 +26,7 @@ export function EditorLayout({ codeHidden = false }: EditorLayoutProps) {
   const [splitPercent, setSplitPercent] = useState(50);
   const [fullscreenPane, setFullscreenPane] = useState<FullscreenPane>(null);
   const [stylePanelOpen, setStylePanelOpen] = useState(false);
+  const diagramId = useDiagramStore((s) => s.diagram?.id);
   const selectedNodeIds = useDiagramStore((s) => s.selectedNodeIds);
   const selectedEdgeIds = useDiagramStore((s) => s.selectedEdgeIds);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -193,6 +194,7 @@ export function EditorLayout({ codeHidden = false }: EditorLayoutProps) {
             <div className="w-px bg-[var(--border)] shrink-0" />
             <div className="w-[260px] shrink-0 h-full bg-[var(--background)] border-l border-[var(--border)]">
               <StylePanel
+                key={diagramId}
                 selectedNodeId={selectedNodeIds[0] ?? null}
                 selectedEdgeId={selectedEdgeIds[0] ?? null}
               />

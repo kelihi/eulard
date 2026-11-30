@@ -384,6 +384,15 @@ export function StylePanel({
   const nodeOverrides = useMemo(() => styles.nodes ?? {}, [styles.nodes]);
   const edgeOverrides = useMemo(() => styles.edges ?? {}, [styles.edges]);
 
+  // An empty override has no annotation. Keep its controls mounted until a field
+  // is filled, including while the user clears a value to type a replacement.
+  const [editingNode, setEditingNode] = useState<string | null>(null);
+  const [editingEdge, setEditingEdge] = useState<string | null>(null);
+  const nodeRows = { ...nodeOverrides };
+  const edgeRows = { ...edgeOverrides };
+  if (editingNode && editingNode === selectedNodeId) nodeRows[editingNode] ??= {};
+  if (editingEdge && editingEdge === selectedEdgeKey) edgeRows[editingEdge] ??= {};
+
   const updateGlobalNode = useCallback(
     (patch: Partial<NodeStyleOverride>) => {
       setGlobalNodeStyle({ ...globalNode, ...patch });
@@ -400,6 +409,7 @@ export function StylePanel({
 
   const updateNodeStyle = useCallback(
     (id: string, style: NodeStyleOverride) => {
+      setEditingNode(id);
       setNodeStyle(id, style);
     },
     [setNodeStyle]
@@ -407,6 +417,7 @@ export function StylePanel({
 
   const updateEdgeStyle = useCallback(
     (id: string, style: EdgeStyleOverride) => {
+      setEditingEdge(id);
       setEdgeStyle(id, style);
     },
     [setEdgeStyle]
@@ -414,35 +425,35 @@ export function StylePanel({
 
   const removeNodeOverride = useCallback(
     (id: string) => {
-      setNodeStyle(id, {});
+      if (editingNode === id) setEditingNode(null);
+      if (nodeOverrides[id]) setNodeStyle(id, {});
     },
-    [setNodeStyle]
+    [editingNode, nodeOverrides, setNodeStyle]
   );
 
   const removeEdgeOverride = useCallback(
     (id: string) => {
-      setEdgeStyle(id, {});
+      if (editingEdge === id) setEditingEdge(null);
+      if (edgeOverrides[id]) setEdgeStyle(id, {});
     },
-    [setEdgeStyle]
+    [editingEdge, edgeOverrides, setEdgeStyle]
   );
 
   const addSelectedNodeOverride = useCallback(() => {
     if (!selectedNodeId) return;
-    setNodeStyle(selectedNodeId, {
-      ...globalNode,
-      ...(nodeOverrides[selectedNodeId] ?? {}),
-    });
-  }, [selectedNodeId, globalNode, nodeOverrides, setNodeStyle]);
+    setEditingNode(selectedNodeId);
+    if (Object.keys(globalNode).length) setNodeStyle(selectedNodeId, globalNode);
+  }, [selectedNodeId, globalNode, setNodeStyle]);
 
   const addSelectedEdgeOverride = useCallback(() => {
     if (!selectedEdgeKey) return;
-    setEdgeStyle(selectedEdgeKey, {
-      ...globalEdge,
-      ...(edgeOverrides[selectedEdgeKey] ?? {}),
-    });
-  }, [selectedEdgeKey, globalEdge, edgeOverrides, setEdgeStyle]);
+    setEditingEdge(selectedEdgeKey);
+    if (Object.keys(globalEdge).length) setEdgeStyle(selectedEdgeKey, globalEdge);
+  }, [selectedEdgeKey, globalEdge, setEdgeStyle]);
 
   const resetAll = useCallback(() => {
+    setEditingNode(null);
+    setEditingEdge(null);
     setGlobalNodeStyle({});
     setGlobalEdgeStyle({});
     for (const id of Object.keys(nodeOverrides)) setNodeStyle(id, {});
@@ -577,7 +588,7 @@ export function StylePanel({
         <Section title="Object Overrides" defaultOpen={hasNodeOverrides || hasEdgeOverrides}>
           {/* Action buttons */}
           <div className="flex gap-1 flex-wrap">
-            {selectedNodeId && !nodeOverrides[selectedNodeId] && (
+            {selectedNodeId && !nodeRows[selectedNodeId] && (
               <button
                 onClick={addSelectedNodeOverride}
                 className="text-xs px-2 py-0.5 rounded border border-[var(--primary)] text-[var(--primary)] hover:bg-[var(--primary)]/10 transition-colors"
@@ -585,7 +596,7 @@ export function StylePanel({
                 + Style &quot;{graphLabels.nodeLabels[selectedNodeId] ?? selectedNodeId}&quot;
               </button>
             )}
-            {selectedEdgeKey && !edgeOverrides[selectedEdgeKey] && (
+            {selectedEdgeKey && !edgeRows[selectedEdgeKey] && (
               <button
                 onClick={addSelectedEdgeOverride}
                 className="text-xs px-2 py-0.5 rounded border border-[var(--primary)] text-[var(--primary)] hover:bg-[var(--primary)]/10 transition-colors"
@@ -601,7 +612,7 @@ export function StylePanel({
           </div>
 
           {/* Existing node overrides */}
-          {Object.entries(nodeOverrides).map(([id, style]) => (
+          {Object.entries(nodeRows).map(([id, style]) => (
             <ObjectStyleSection
               key={`node-${id}`}
               title="Node"
@@ -616,7 +627,7 @@ export function StylePanel({
           ))}
 
           {/* Existing edge overrides */}
-          {Object.entries(edgeOverrides).map(([id, style]) => (
+          {Object.entries(edgeRows).map(([id, style]) => (
             <ObjectStyleSection
               key={`edge-${id}`}
               title="Edge"
