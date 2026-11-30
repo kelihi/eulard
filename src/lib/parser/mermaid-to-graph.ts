@@ -146,10 +146,12 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
       if (ann.extra) passthrough.push("    " + serializeAnnotation({
         kind: "edge", source: ann.source, target: ann.target, extra: ann.extra,
       }));
-    } else {
-      if (ann.kind === "node" && ann.position && groupIds.has(ann.id)) {
-        subgraphs.find((group) => group.id === ann.id)!.position = ann.position;
+    } else if (ann.kind === "node" && ann.position && groupIds.has(ann.id)) {
+      subgraphs.find((group) => group.id === ann.id)!.position = ann.position;
+      if (ann.size || ann.shape || ann.style || ann.extra) {
+        passthrough.push("    " + serializeAnnotation({ ...ann, position: undefined }));
       }
+    } else {
       passthrough.push(raw);
     }
   }

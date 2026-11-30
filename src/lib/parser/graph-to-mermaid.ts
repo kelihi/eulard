@@ -87,6 +87,12 @@ export function graphToMermaid(graph: FlowchartGraph): string {
     lines.push(...graph.passthrough);
   }
 
+  for (const group of graph.subgraphs) {
+    if (group.position) {
+      lines.push("    " + serializeAnnotation({ kind: "node", id: group.id, position: group.position }));
+    }
+  }
+
   return lines.join("\n");
 }
 

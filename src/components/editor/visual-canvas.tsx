@@ -101,7 +101,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
     edgeId: string | null;
   }>({ nodeId: null, edgeId: null });
 
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, getInternalNode } = useReactFlow();
 
   const isLocked = syncState === "ai-streaming";
 
@@ -254,19 +254,30 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
   const handleNodeDelete = useCallback(
     (nodeId: string) => {
       if (isLocked) return;
+      const graph = graphRef.current;
       const updatedGraph: FlowchartGraph = {
-        ...graphRef.current,
-        nodes: graphRef.current.nodes.filter((n) => n.id !== nodeId),
-        edges: graphRef.current.edges.filter(
+        ...graph,
+        nodes: graph.nodes.filter((n) => n.id !== nodeId),
+        edges: graph.edges.filter(
           (e) => e.source !== nodeId && e.target !== nodeId
         ),
+        subgraphs: graph.subgraphs.map((group) => {
+          if (!group.nodeIds.includes(nodeId)) return group;
+          const nodeIds = group.nodeIds.filter((id) => id !== nodeId);
+          if (nodeIds.length || graph.subgraphs.some((child) => child.parentSubgraph === group.id)) {
+            return { ...group, nodeIds };
+          }
+          // A group without children can no longer derive its position from them.
+          const position = getInternalNode(group.id)?.internals.positionAbsolute ?? group.position;
+          return { ...group, nodeIds, position };
+        }),
       };
       syncGraphToCode(updatedGraph);
       setSelection({ nodeId: null, edgeId: null });
       setSelectedNodeIds([]);
       setSelectedEdgeIds([]);
     },
-    [isLocked, syncGraphToCode, setSelectedEdgeIds, setSelectedNodeIds]
+    [isLocked, syncGraphToCode, setSelectedEdgeIds, setSelectedNodeIds, getInternalNode]
   );
 
   const handleNodeChangeShape = useCallback(
