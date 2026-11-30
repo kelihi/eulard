@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DiagramState } from "@/types/diagram";
-import { useDiagramStore } from "./diagram-store";
+import { backUpDrafts, bindEditorAccount, getLocalDraft, useDiagramStore } from "./diagram-store";
 
 function diagram(id: string, code = "flowchart LR\n    A --> B"): DiagramState {
   return {
@@ -16,6 +16,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockReset();
+  sessionStorage.clear();
+  bindEditorAccount("writer");
   useDiagramStore.setState(useDiagramStore.getInitialState(), true);
 });
 
@@ -78,5 +80,23 @@ describe("editor saves", () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(store().isDirty).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers unpublished text only for the account that wrote it", async () => {
+    const data = diagram("shared");
+    fetchMock.mockResolvedValue(Response.json(data));
+    await store().loadDiagram(data.id);
+    store().setCode("private draft");
+    backUpDrafts();
+    bindEditorAccount(null);
+    bindEditorAccount("writer");
+    expect(getLocalDraft(data.id, "writer")?.diagram.code).toBe("private draft");
+    // An unavailable server does not prevent downloading the writer's draft.
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await expect(store().loadDiagram(data.id)).rejects.toThrow("404");
+    expect(getLocalDraft(data.id, "writer")?.diagram.code).toBe("private draft");
+    bindEditorAccount("different-reader");
+    expect(getLocalDraft(data.id, "different-reader")).toBeUndefined();
+    expect(getLocalDraft(data.id, "writer")).toBeUndefined();
   });
 });

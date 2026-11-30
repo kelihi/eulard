@@ -74,8 +74,62 @@ let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 let undoTimeout: ReturnType<typeof setTimeout> | null = null;
 let pendingSave: Promise<void> | undefined;
 let latestLoad = 0;
-// Keep failed saves available when switching between diagrams in this tab.
-const drafts = new Map<string, { diagram: DiagramState; saveError: string | null }>();
+let editorAccount: string | null = null;
+type Draft = { diagram: Pick<DiagramState, "title" | "code" | "revision">; saveError: string | null };
+const drafts = new Map<string, Draft>();
+const backupKey = "eulard-editor-drafts";
+
+export function bindEditorAccount(account: string | null) {
+  if (editorAccount === account) return;
+  if (editorAccount) backUpDrafts();
+  editorAccount = account;
+  ++latestLoad;
+  pendingSave = undefined;
+  if (saveTimeout) clearTimeout(saveTimeout);
+  if (undoTimeout) clearTimeout(undoTimeout);
+  saveTimeout = undoTimeout = null;
+  drafts.clear();
+  useDiagramStore.setState(useDiagramStore.getInitialState());
+  try {
+    const raw = sessionStorage.getItem(backupKey);
+    if (!raw) return;
+    const backup = JSON.parse(raw);
+    if (account && account === backup.account) {
+      for (const [id, draft] of backup.drafts) drafts.set(id, draft);
+    } else if (account) {
+      sessionStorage.removeItem(backupKey);
+    }
+  } catch { /* The unload warning also works when tab storage is unavailable. */ }
+}
+
+export function getLocalDraft(id: string, account: string | null): Draft | undefined {
+  if (!account || account !== editorAccount) return;
+  const { diagram, isDirty, saveError } = useDiagramStore.getState();
+  if (diagram?.id === id && isDirty) return { diagram, saveError };
+  return drafts.get(id);
+}
+
+export function backUpDrafts() {
+  if (!editorAccount) return;
+  const entries = new Map(drafts);
+  const { diagram, isDirty, saveError } = useDiagramStore.getState();
+  if (diagram && isDirty) {
+    const { title, code, revision } = diagram;
+    entries.set(diagram.id, { diagram: { title, code, revision }, saveError });
+  }
+  try {
+    if (entries.size) sessionStorage.setItem(backupKey, JSON.stringify({ account: editorAccount, drafts: [...entries] }));
+    else sessionStorage.removeItem(backupKey);
+  } catch { /* Continue to keep the in-memory draft. */ }
+}
+
+export function discardLocalDraft(id: string) {
+  drafts.delete(id);
+  if (useDiagramStore.getState().diagram?.id === id) {
+    useDiagramStore.setState({ isDirty: false, saveError: null });
+  }
+  backUpDrafts();
+}
 
 export function hasUnsavedDrafts() {
   return useDiagramStore.getState().isDirty || drafts.size > 0;
@@ -308,7 +362,8 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
 
     const previous = get();
     if (previous.diagram && previous.isDirty) {
-      drafts.set(previous.diagram.id, { diagram: previous.diagram, saveError: previous.saveError });
+      const { id, title, code, revision } = previous.diagram;
+      drafts.set(id, { diagram: { title, code, revision }, saveError: previous.saveError });
     }
     if (undoTimeout) clearTimeout(undoTimeout);
     undoTimeout = null;
@@ -320,7 +375,8 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
       styleOverrides: data.styleOverrides,
     });
 
-    const draft = drafts.get(id);
+    const cached = drafts.get(id);
+    const draft = cached?.diagram.title === data.title && cached.diagram.code === migratedCode ? undefined : cached;
     drafts.delete(id);
     const diagram: DiagramState = {
       ...data,
@@ -332,7 +388,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     set({
       diagram,
       isDirty: !!draft,
-      saveError: draft?.saveError ?? null,
+      saveError: draft ? draft.saveError ?? "Recovered an unsaved draft. Review it and save." : null,
       syncState: "idle",
       _batchStartCode: undefined,
       selectedNodeIds: [],
@@ -343,6 +399,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
       canUndo: false,
       canRedo: false,
     });
+    backUpDrafts();
   },
 
   loadDiagrams: async () => {
@@ -356,6 +413,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     if (pendingSave) return pendingSave;
     const id = get().diagram?.id;
     if (!id || !get().isDirty) return;
+    const account = editorAccount;
 
     const save = async () => {
       while (get().isDirty) {
@@ -373,27 +431,29 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
           keepalive,
         });
         if (!res.ok) {
-          if (res.status === 409) throw new Error("Changed elsewhere. Download your draft, then reload to see the latest version.");
+          if (res.status === 409) throw new Error("Changed elsewhere. Download your draft before discarding it to load the latest version.");
           if (res.status === 403) throw new Error("You no longer have permission to save this diagram.");
           throw new Error(`Save failed (HTTP ${res.status}). You can retry or download your draft.`);
         }
         const saved: DiagramState = await res.json();
         const current = get().diagram;
-        if (!current || current.id !== id) return;
+        if (!current || current.id !== id || editorAccount !== account) return;
         set({
           diagram: { ...current, revision: saved.revision, updatedAt: saved.updatedAt },
           isDirty: current.title !== diagram.title || current.code !== diagram.code,
           saveError: null,
         });
+        backUpDrafts();
       }
       void get().loadDiagrams().catch(() => {});
     };
 
     pendingSave = save().catch((err: unknown) => {
-      if (get().diagram?.id === id) {
+      if (editorAccount === account && get().diagram?.id === id) {
         set({ saveError: err instanceof Error ? err.message : "Save failed. Please retry." });
       }
     }).finally(() => {
+      if (account !== editorAccount) return;
       pendingSave = undefined;
       if (get().syncState === "saving") set({ syncState: "idle" });
     });
