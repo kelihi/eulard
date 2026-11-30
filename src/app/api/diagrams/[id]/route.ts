@@ -83,7 +83,11 @@ export async function PUT(
       return NextResponse.json({ error: "Only the owner can change organization sharing" }, { status: 403 });
     }
 
-    const diagram = await updateDiagram(id, parsed.data);
+    if (parsed.data.folderId !== undefined && access.permission !== "owner") {
+      return NextResponse.json({ error: "Only the owner can move this diagram" }, { status: 403 });
+    }
+    const diagram = await updateDiagram(id, user.id, parsed.data);
+    if (!diagram) return NextResponse.json({ error: "Diagram or destination folder unavailable" }, { status: 404 });
     log.done(200, "updated diagram", { userId: user.id });
     return NextResponse.json(diagram);
   } catch (err) {

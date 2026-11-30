@@ -3,7 +3,8 @@ import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 import { compare } from "bcryptjs";
 import { createHash } from "crypto";
-import { getUserByEmail, getUserById, createUser, updateUser, getApiKeyByHash, touchApiKeyLastUsed } from "@/lib/db";
+import { getUserByEmail, getUserById, recordGoogleSignIn, getApiKeyByHash, touchApiKeyLastUsed } from "@/lib/db";
+import { verifiedGoogleEmail } from "@/lib/sign-in-policy";
 import { generateId } from "@/lib/utils";
 import { logger } from "@/lib/logger";
 
@@ -47,6 +48,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           email: user.email,
           name: user.name,
           role: user.role,
+          sessionVersion: user.session_version ?? 0,
         };
       },
     }),
@@ -55,32 +57,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     strategy: "jwt",
   },
   callbacks: {
-    async signIn({ user, account }) {
+    async signIn({ user, account, profile }) {
       if (account?.provider === "google") {
         const email = user.email?.toLowerCase().trim();
-        if (!email) return false;
-
-        // Enforce domain restriction
-        const allowedDomains = (process.env.AUTH_GOOGLE_ALLOWED_DOMAINS || "").split(",").map(d => d.trim()).filter(Boolean);
-        if (allowedDomains.length > 0) {
-          const domain = email.split("@")[1];
-          if (!allowedDomains.includes(domain)) {
-            logger.warn("google login rejected: domain not allowed", { email, domain });
-            return false;
-          }
-        }
-
-        // Upsert user on first Google login
-        const existing = await getUserByEmail(email);
-        if (!existing) {
-          // Auto-create user with a placeholder password hash (Google-only user)
-          const name = user.name || email.split("@")[0];
-          await createUser(generateId(), email, name, "GOOGLE_OAUTH_USER", "user");
-          logger.info("auto-created user via Google OAuth", { email });
-        } else if (existing.name !== user.name && user.name) {
-          // Update name if changed in Google profile
-          await updateUser(existing.id, { name: user.name });
-        }
+        if (!email || !verifiedGoogleEmail(email, profile)) return false;
+        await recordGoogleSignIn(generateId(), email, user.name || email.split("@")[0]);
       }
       return true;
     },
@@ -89,6 +70,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         // For credentials login, user object has our DB fields
         if (account?.provider === "credentials") {
           token.id = user.id;
+          token.sessionVersion = user.sessionVersion ?? 0;
           token.role = (user as { role?: string }).role ?? "user";
         }
       }
@@ -99,14 +81,24 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         if (dbUser) {
           token.id = dbUser.id;
           token.role = dbUser.role;
+          token.sessionVersion = dbUser.session_version ?? 0;
         }
       }
 
+      if (!user) {
+        if (typeof token.id !== "string") return null;
+        const current = await getUserById(token.id);
+        if (!current || (token.sessionVersion ?? 0) !== (current.session_version ?? 0)) return null;
+        token.name = current.name;
+        token.email = current.email;
+        token.role = current.role;
+      }
       return token;
     },
     async session({ session, token }) {
       if (session.user) {
         session.user.id = token.id as string;
+        session.user.sessionVersion = (token.sessionVersion as number | undefined) ?? 0;
         (session.user as { role?: string }).role = token.role as string;
       }
       return session;
@@ -124,8 +116,7 @@ export async function getRequiredUser() {
   if (!session?.user?.id) {
     return null;
   }
-  const user = await getUserById(session.user.id);
-  return user;
+  return session.user;
 }
 
 // Helper to check if user is admin
@@ -148,8 +139,8 @@ export async function authenticateRequest(request: Request) {
       return null;
     }
     // Fire-and-forget last_used_at update
-    touchApiKeyLastUsed(apiKey.id).catch(() => {});
-    return getUserById(apiKey.userId);
+    touchApiKeyLastUsed(apiKey.keyId).catch(() => {});
+    return apiKey;
   }
   return getRequiredUser();
 }
