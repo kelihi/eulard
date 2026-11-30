@@ -84,4 +84,19 @@ describe("models", () => {
     await getAvailableModels(true);
     expect(await resolveModelId("claude-custom-latest")).toBe("claude-custom-latest");
   });
+
+  it("resolves a saved alias through the model endpoint and skips a retired canonical model", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [
+      { type: "model", id: "claude-newest" },
+      { type: "model", id: "claude-retired", lifecycle: "retired" },
+      { type: "model", id: "claude-pinned-20260101" },
+    ] }));
+    await getAvailableModels(true);
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ type: "model", id: "claude-retired", lifecycle: "retired" }))
+      .mockResolvedValueOnce(Response.json({ type: "model", id: "claude-pinned-20260101" }));
+    vi.mocked(getSetting).mockResolvedValueOnce("claude-pinned");
+    expect(await resolveModelId("claude-retired")).toBe("claude-pinned-20260101");
+    expect(vi.mocked(fetch).mock.lastCall?.[0]).toBe("https://api.anthropic.com/v1/models/claude-pinned");
+  });
 });
