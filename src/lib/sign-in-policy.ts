@@ -2,10 +2,19 @@
 export const PENDING_INVITE = "PENDING_INVITE";
 export const GOOGLE_ONLY = "GOOGLE_OAUTH_USER";
 
-export function googleDomainAllowed(email: string) {
+function matchesDomainPolicy(email: string | undefined, allowWhenUnconfigured: boolean) {
   const domains = (process.env.AUTH_GOOGLE_ALLOWED_DOMAINS ?? "")
     .toLowerCase().split(",").map(domain => domain.trim()).filter(Boolean);
-  return domains.length === 0 || domains.includes(email.split("@")[1]);
+  const emailDomain = email?.trim().toLowerCase().split("@")[1];
+  return !!emailDomain && (domains.length === 0 ? allowWhenUnconfigured : domains.includes(emailDomain));
+}
+
+export function googleDomainAllowed(email: string) {
+  return matchesDomainPolicy(email, true);
+}
+
+export function isOrganizationEmail(email: string | undefined) {
+  return matchesDomainPolicy(email, false);
 }
 
 export function verifiedGoogleEmail(

@@ -2,7 +2,7 @@ import pg from "pg";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { GOOGLE_ONLY, PENDING_INVITE } from "@/lib/sign-in-policy";
+import { GOOGLE_ONLY, PENDING_INVITE, isOrganizationEmail } from "@/lib/sign-in-policy";
 
 const { Pool } = pg;
 
@@ -485,11 +485,6 @@ export async function transferFolderOwnership(folderId: string, ownerId: string,
 // --- Diagrams ---
 
 export async function listDiagrams(userId: string, userEmail?: string, page?: { title: string; limit: number; offset: number }) {
-  // Get allowed org domains to check for org-shared diagrams
-  const orgDomains = (process.env.AUTH_GOOGLE_ALLOWED_DOMAINS || "").split(",").map(d => d.trim()).filter(Boolean);
-  const emailDomain = userEmail?.split("@")[1]?.toLowerCase();
-  const isOrgUser = emailDomain ? orgDomains.includes(emailDomain) : false;
-
   return query(
     `SELECT * FROM (SELECT d.id, d.title, d.folder_id AS "folderId", d.updated_at AS "updatedAt",
             FALSE AS "isShared", NULL AS "permission", NULL AS "ownerEmail", d.org_shared AS "orgShared"
@@ -511,7 +506,7 @@ export async function listDiagrams(userId: string, userEmail?: string, page?: { 
      WHERE fs.shared_with_user_id = $1
        AND d.user_id != $1
        AND d.id NOT IN (SELECT diagram_id FROM diagram_shares WHERE shared_with_user_id = $1)
-     ${isOrgUser ? `
+     ${isOrganizationEmail(userEmail) ? `
      UNION ALL
      SELECT d.id, d.title, NULL AS "folderId", d.updated_at AS "updatedAt",
             TRUE AS "isShared", d.org_shared AS "permission", u.email AS "ownerEmail", d.org_shared AS "orgShared"
@@ -739,12 +734,8 @@ async function diagramPermission(
   }
 
   // Check org-wide sharing
-  if (diagram.orgShared && userEmail) {
-    const orgDomains = (process.env.AUTH_GOOGLE_ALLOWED_DOMAINS || "").split(",").map(d => d.trim()).filter(Boolean);
-    const emailDomain = userEmail.split("@")[1]?.toLowerCase();
-    if (emailDomain && orgDomains.includes(emailDomain)) {
-      return diagram.orgShared as "edit" | "view";
-    }
+  if (diagram.orgShared && isOrganizationEmail(userEmail)) {
+    return diagram.orgShared as "edit" | "view";
   }
 
   return null;
