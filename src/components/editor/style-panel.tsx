@@ -141,7 +141,7 @@ interface ObjectStyleSectionProps {
   isEdge: boolean;
   onUpdateNodeStyle: (id: string, style: NodeStyleOverride) => void;
   onUpdateEdgeStyle: (id: string, style: EdgeStyleOverride) => void;
-  onRemoveOverride?: (id: string) => void;
+  onRemoveOverride: (id: string) => void;
 }
 
 function ObjectStyleSection({
@@ -169,13 +169,13 @@ function ObjectStyleSection({
             {title}: {objectLabel}
           </span>
         </button>
-        {onRemoveOverride && <button
+        <button
           onClick={() => onRemoveOverride(objectId)}
           className="p-1 mr-1 rounded hover:bg-[var(--muted)] text-[var(--muted-foreground)]"
           title="Remove style override"
         >
           <X size={10} />
-        </button>}
+        </button>
       </div>
       {open && (
         <div className="px-2 pb-2 space-y-1.5 border-t border-[var(--border)]">
@@ -646,7 +646,7 @@ export function StylePanel({
               isEdge={true}
               onUpdateNodeStyle={updateNodeStyle}
               onUpdateEdgeStyle={updateEdgeStyle}
-              onRemoveOverride={edgeOverrides[id] ? removeEdgeOverride : undefined}
+              onRemoveOverride={removeEdgeOverride}
             />
           ))}
         </Section>
