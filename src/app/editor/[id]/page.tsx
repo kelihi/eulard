@@ -2,7 +2,9 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { useDiagramStore } from "@/stores/diagram-store";
+import { backUpDrafts, bindEditorAccount, getLocalDraft, hasUnsavedDrafts, useDiagramStore } from "@/stores/diagram-store";
+import { downloadMermaidCode } from "@/lib/export";
+import { useSession } from "next-auth/react";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { EditorLayout } from "@/components/editor/editor-layout";
@@ -14,6 +16,8 @@ export default function EditorPage() {
   const params = useParams();
   const router = useRouter();
   const id = params.id as string;
+  const { data: session, status } = useSession();
+  const account = session?.user.id ?? null;
   const loadDiagram = useDiagramStore((s) => s.loadDiagram);
   const diagram = useDiagramStore((s) => s.diagram);
   const [chatOpen, setChatOpen] = useState(true);
@@ -72,12 +76,21 @@ export default function EditorPage() {
   });
 
   useEffect(() => {
+    if (status === "loading") return;
+    bindEditorAccount(account);
+    if (!account) {
+      window.location.href = "/login";
+      return;
+    }
+    let active = true;
     setLoading(true);
+    setError(null);
     loadDiagram(id)
-      .then(() => setLoading(false))
+      .then(() => { if (active) setLoading(false); })
       .catch((err) => {
+        if (!active) return;
         // If the session is expired/invalid, redirect to login
-        if (err?.message?.includes("401")) {
+        if (err?.message?.includes("401") && !getLocalDraft(id, account)) {
           window.location.href = "/login";
           return;
         }
@@ -85,30 +98,21 @@ export default function EditorPage() {
         setLoading(false);
       });
 
-    // Flush any pending save when navigating away from the editor
+    // loadDiagram flushes before switching documents. Never send a previous
+    // account's draft from an effect cleanup after authentication changes.
     return () => {
-      useDiagramStore.getState().flushSave();
+      active = false;
     };
-  }, [id, loadDiagram, router]);
+  }, [id, account, status, loadDiagram, router]);
 
   // Save before full page unload (refresh, close tab, external navigation)
   useEffect(() => {
-    const handleBeforeUnload = () => {
-      const { diagram, isDirty } = useDiagramStore.getState();
-      if (!diagram || !isDirty) return;
-
-      // Use fetch with keepalive for reliable save on page unload
-      // (sendBeacon only supports POST, but the API uses PUT)
-      fetch(`/api/diagrams/${diagram.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: diagram.title,
-          code: diagram.code,
-          positions: diagram.positions,
-        }),
-        keepalive: true,
-      }).catch(() => {});
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!hasUnsavedDrafts()) return;
+      backUpDrafts();
+      event.preventDefault();
+      event.returnValue = true;
+      void useDiagramStore.getState().saveDiagram(true);
     };
 
     window.addEventListener("beforeunload", handleBeforeUnload);
@@ -116,10 +120,16 @@ export default function EditorPage() {
   }, []);
 
   if (error) {
+    const draft = getLocalDraft(id, account);
     return (
       <div className="h-screen flex items-center justify-center">
         <div className="text-center space-y-4 max-w-md px-4">
           <p className="text-sm text-[var(--muted-foreground)]">{error}</p>
+          {draft && (
+            <button className="block mx-auto underline" onClick={() => downloadMermaidCode(draft.diagram.code, draft.diagram.title || "Unsaved diagram")}>
+              Download your unsaved draft
+            </button>
+          )}
           <button
             onClick={() => router.replace("/")}
             className="px-4 py-2 text-sm font-medium bg-[var(--primary)] text-[var(--primary-foreground)] rounded-lg hover:opacity-90 transition-opacity"

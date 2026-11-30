@@ -23,6 +23,7 @@ interface DiagramStore {
   isDirty: boolean;
   syncState: "idle" | "ai-streaming" | "saving";
   error: string | null;
+  saveError: string | null;
   selectedNodeIds: string[];
   selectedEdgeIds: string[];
 
@@ -54,9 +55,9 @@ interface DiagramStore {
   undo: () => void;
   redo: () => void;
 
-  loadDiagram: (id: string) => Promise<void>;
+  loadDiagram: (id: string, discardDraft?: boolean) => Promise<void>;
   loadDiagrams: () => Promise<void>;
-  saveDiagram: () => Promise<void>;
+  saveDiagram: (keepalive?: boolean) => Promise<void>;
   createDiagram: (folderId?: string) => Promise<string>;
   deleteDiagram: (id: string) => Promise<void>;
   moveDiagram: (diagramId: string, folderId: string | null) => Promise<void>;
@@ -71,6 +72,60 @@ interface DiagramStore {
 
 let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 let undoTimeout: ReturnType<typeof setTimeout> | null = null;
+let pendingSave: Promise<void> | undefined;
+let latestLoad = 0;
+let editorAccount: string | null = null;
+type Draft = { diagram: Pick<DiagramState, "title" | "code" | "revision">; saveError: string | null };
+const drafts = new Map<string, Draft>();
+const backupKey = "eulard-editor-drafts";
+
+export function bindEditorAccount(account: string | null) {
+  if (editorAccount === account) return;
+  if (editorAccount) backUpDrafts();
+  editorAccount = account;
+  ++latestLoad;
+  pendingSave = undefined;
+  if (saveTimeout) clearTimeout(saveTimeout);
+  if (undoTimeout) clearTimeout(undoTimeout);
+  saveTimeout = undoTimeout = null;
+  drafts.clear();
+  useDiagramStore.setState(useDiagramStore.getInitialState());
+  try {
+    const raw = sessionStorage.getItem(backupKey);
+    if (!raw) return;
+    const backup = JSON.parse(raw);
+    if (account && account === backup.account) {
+      for (const [id, draft] of backup.drafts) drafts.set(id, draft);
+    } else if (account) {
+      sessionStorage.removeItem(backupKey);
+    }
+  } catch { /* The unload warning also works when tab storage is unavailable. */ }
+}
+
+export function getLocalDraft(id: string, account: string | null): Draft | undefined {
+  if (!account || account !== editorAccount) return;
+  const { diagram, isDirty, saveError } = useDiagramStore.getState();
+  if (diagram?.id === id && isDirty) return { diagram, saveError };
+  return drafts.get(id);
+}
+
+export function backUpDrafts() {
+  if (!editorAccount) return;
+  const entries = new Map(drafts);
+  const { diagram, isDirty, saveError } = useDiagramStore.getState();
+  if (diagram && isDirty) {
+    const { title, code, revision } = diagram;
+    entries.set(diagram.id, { diagram: { title, code, revision }, saveError });
+  }
+  try {
+    if (entries.size) sessionStorage.setItem(backupKey, JSON.stringify({ account: editorAccount, drafts: [...entries] }));
+    else sessionStorage.removeItem(backupKey);
+  } catch { /* Continue to keep the in-memory draft. */ }
+}
+
+export function hasUnsavedDrafts() {
+  return useDiagramStore.getState().isDirty || drafts.size > 0;
+}
 
 function scheduleSave(get: () => DiagramStore) {
   if (saveTimeout) clearTimeout(saveTimeout);
@@ -116,6 +171,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
   isDirty: false,
   syncState: "idle",
   error: null,
+  saveError: null,
   selectedNodeIds: [],
   selectedEdgeIds: [],
   undoStack: [],
@@ -154,16 +210,17 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
 
   setCode: (code: string) => {
     const { diagram, _batchStartCode } = get();
-    if (!diagram) return;
+    if (!diagram || code === diagram.code) return;
 
     // Only push undo snapshots outside of batch operations
     if (_batchStartCode === undefined) {
-      if (undoTimeout) clearTimeout(undoTimeout);
-      const prevCode = diagram.code;
-      undoTimeout = setTimeout(() => {
-        const newStack = [...get().undoStack, prevCode].slice(-MAX_HISTORY);
+      if (undoTimeout) {
+        clearTimeout(undoTimeout);
+      } else {
+        const newStack = [...get().undoStack, diagram.code].slice(-MAX_HISTORY);
         set({ undoStack: newStack, redoStack: [], canUndo: true, canRedo: false });
-      }, 500);
+      }
+      undoTimeout = setTimeout(() => { undoTimeout = null; }, 500);
     }
 
     set({ diagram: { ...diagram, code }, isDirty: true, error: null });
@@ -181,16 +238,14 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     const { diagram } = get();
     if (!diagram) return;
     const code = upsertDefaultsAnnotation(diagram.code, "node", style);
-    set({ diagram: { ...diagram, code }, isDirty: true });
-    scheduleSave(get);
+    get().setCode(code);
   },
 
   setGlobalEdgeStyle: (style: EdgeStyleOverride) => {
     const { diagram } = get();
     if (!diagram) return;
     const code = upsertDefaultsAnnotation(diagram.code, "edge", style);
-    set({ diagram: { ...diagram, code }, isDirty: true });
-    scheduleSave(get);
+    get().setCode(code);
   },
 
   setNodeStyle: (id: string, style: NodeStyleOverride) => {
@@ -203,8 +258,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
       nodes: graph.nodes.map((n) => (n.id === id ? { ...n, style } : n)),
     };
     const code = graphToMermaid(updated);
-    set({ diagram: { ...diagram, code }, isDirty: true });
-    scheduleSave(get);
+    get().setCode(code);
   },
 
   setEdgeStyle: (sourceTarget: string, style: EdgeStyleOverride) => {
@@ -220,8 +274,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
       ),
     };
     const code = graphToMermaid(updated);
-    set({ diagram: { ...diagram, code }, isDirty: true });
-    scheduleSave(get);
+    get().setCode(code);
   },
 
   getCodeStyles: (): DiagramStyles => {
@@ -289,40 +342,62 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     scheduleSave(get);
   },
 
-  loadDiagram: async (id: string) => {
+  loadDiagram: async (id: string, discardDraft = false) => {
+    const load = ++latestLoad;
+    if (discardDraft && get().diagram?.id === id) {
+      if (saveTimeout) clearTimeout(saveTimeout);
+      await pendingSave;
+    }
     const res = await fetch(`/api/diagrams/${id}`);
-    if (!res.ok) throw new Error("Failed to load diagram");
+    if (!res.ok) throw new Error(`Failed to load diagram (${res.status})`);
     const data = (await res.json()) as DiagramState;
+    if (load !== latestLoad) return;
+    if (!discardDraft) {
+      if (get().diagram?.id === id && get().isDirty) return;
+      await get().flushSave();
+    }
+    if (load !== latestLoad) return;
 
-    // One-shot migration: bake legacy sidecar JSON into the code as annotations.
-    // The code already contains annotations after this; the legacy columns become
-    // dormant for future writes.
+    const previous = get();
+    if (previous.diagram && previous.diagram.id !== id && previous.isDirty) {
+      const { id, title, code, revision } = previous.diagram;
+      drafts.set(id, { diagram: { title, code, revision }, saveError: previous.saveError });
+    }
+    if (undoTimeout) clearTimeout(undoTimeout);
+    undoTimeout = null;
+
+    // Project legacy styles into the editor without writing on open.
     const migratedCode = migrateSidecarToCode({
       code: data.code,
       positions: data.positions,
       styleOverrides: data.styleOverrides,
     });
 
-    const wasMigrated = migratedCode !== data.code;
+    const cached = discardDraft ? undefined : drafts.get(id);
+    const draft = cached?.diagram.title === data.title && cached.diagram.code === migratedCode ? undefined : cached;
+    drafts.delete(id);
     const diagram: DiagramState = {
       ...data,
       code: migratedCode,
+      ...(draft && { title: draft.diagram.title, code: draft.diagram.code, revision: draft.diagram.revision }),
       permission: data.permission ?? null,
     };
 
     set({
       diagram,
-      isDirty: wasMigrated, // dirty so the migrated code persists
+      isDirty: !!draft,
+      saveError: draft ? draft.saveError ?? "Recovered an unsaved draft. Review it and save." : null,
+      syncState: "idle",
+      _batchStartCode: undefined,
+      selectedNodeIds: [],
+      selectedEdgeIds: [],
       error: null,
       undoStack: [],
       redoStack: [],
       canUndo: false,
       canRedo: false,
     });
-
-    if (wasMigrated) {
-      scheduleSave(get);
-    }
+    backUpDrafts();
   },
 
   loadDiagrams: async () => {
@@ -332,27 +407,55 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     set({ diagrams });
   },
 
-  saveDiagram: async () => {
-    const { diagram, isDirty, syncState } = get();
-    if (!diagram || !isDirty || syncState === "saving") return;
+  saveDiagram: async (keepalive = false) => {
+    if (pendingSave) return pendingSave;
+    const id = get().diagram?.id;
+    if (!id || !get().isDirty) return;
+    const account = editorAccount;
 
-    set({ syncState: "saving" });
-    try {
-      await fetch(`/api/diagrams/${diagram.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: diagram.title,
-          code: diagram.code,
-          // positions/styleOverrides intentionally omitted — code is canonical
-        }),
-      });
-      set({ isDirty: false, syncState: "idle" });
-      get().loadDiagrams();
-    } catch (err) {
-      console.error("Failed to save diagram:", err);
-      set({ syncState: "idle" });
-    }
+    const save = async () => {
+      while (get().isDirty) {
+        const { diagram, syncState } = get();
+        if (!diagram || diagram.id !== id) return;
+        if (!diagram.title.trim() || diagram.title.length > 200) {
+          set({ saveError: "Enter a title between 1 and 200 characters." });
+          return;
+        }
+        if (syncState !== "ai-streaming") set({ syncState: "saving" });
+        const res = await fetch(`/api/diagrams/${id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: diagram.title, code: diagram.code, baseRevision: diagram.revision }),
+          keepalive,
+        });
+        if (!res.ok) {
+          if (res.status === 409) throw new Error("Changed elsewhere. Download your draft before discarding it to load the latest version.");
+          if (res.status === 403) throw new Error("You no longer have permission to save this diagram.");
+          throw new Error(`Save failed (HTTP ${res.status}). You can retry or download your draft.`);
+        }
+        const saved: DiagramState = await res.json();
+        const current = get().diagram;
+        if (!current || current.id !== id || editorAccount !== account) return;
+        set({
+          diagram: { ...current, revision: saved.revision, updatedAt: saved.updatedAt },
+          isDirty: current.title !== diagram.title || current.code !== diagram.code,
+          saveError: null,
+        });
+        backUpDrafts();
+      }
+      void get().loadDiagrams().catch(() => {});
+    };
+
+    pendingSave = save().catch((err: unknown) => {
+      if (editorAccount === account && get().diagram?.id === id) {
+        set({ saveError: err instanceof Error ? err.message : "Save failed. Please retry." });
+      }
+    }).finally(() => {
+      if (account !== editorAccount) return;
+      pendingSave = undefined;
+      if (get().syncState === "saving") set({ syncState: "idle" });
+    });
+    return pendingSave;
   },
 
   createDiagram: async (folderId?: string) => {
@@ -367,17 +470,20 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
         : "Could not create the diagram. Please try again.");
     }
     const diagram = await res.json();
-    set({ diagram, isDirty: false, undoStack: [], redoStack: [], canUndo: false, canRedo: false });
+    if (!res.ok) throw new Error("Failed to create diagram");
     get().loadDiagrams();
     return diagram.id;
   },
 
   deleteDiagram: async (id: string) => {
-    await fetch(`/api/diagrams/${id}`, { method: "DELETE" });
+    const res = await fetch(`/api/diagrams/${id}`, { method: "DELETE" });
+    if (!res.ok) throw new Error("Failed to delete diagram");
+    drafts.delete(id);
     const { diagram } = get();
     if (diagram?.id === id) {
-      set({ diagram: null });
+      set({ diagram: null, isDirty: false, saveError: null });
     }
+    backUpDrafts();
     get().loadDiagrams();
   },
 
