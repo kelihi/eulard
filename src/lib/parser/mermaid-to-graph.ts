@@ -64,8 +64,6 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
     if (line === "end") {
       const completed = subgraphStack.pop();
       if (!completed) return null;
-      // An empty group's independent position isn't represented by node annotations.
-      if (!completed.nodeIds.length && !subgraphs.some((sg) => sg.parentSubgraph === completed.id)) return null;
       subgraphs.push({
         id: completed.id,
         label: completed.label,
@@ -99,6 +97,11 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
     let current = extractNode(line);
     if (!current) return null;
     const group = subgraphStack.at(-1);
+    // Historical sidecar IDs count one edge per line. Keep those IDs on
+    // the first segment and reserve a distinct namespace for extra links.
+    const legacyEdge = !current.rest.startsWith(":::");
+    let segment = 0;
+    let lineEdgeId = `line${i}`;
     while (true) {
       ensureNode(nodes, current.node);
       const id = current.node.id;
@@ -116,14 +119,16 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
       if (!current.rest) break;
       const edge = parseEdgeTarget(current.rest);
       if (!edge) return null;
+      if (segment === 0 && legacyEdge) lineEdgeId = `e${edgeCounter++}`;
       edges.push({
-        id: `e${edgeCounter++}`,
+        id: segment === 0 ? lineEdgeId : `${lineEdgeId}_${segment}`,
         source: current.node.id,
         target: edge.target.node.id,
         type: edge.edgeType,
         label: edge.label,
       });
       current = edge.target;
+      segment++;
     }
   }
 
@@ -142,6 +147,9 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
         kind: "edge", source: ann.source, target: ann.target, extra: ann.extra,
       }));
     } else {
+      if (ann.kind === "node" && ann.position && groupIds.has(ann.id)) {
+        subgraphs.find((group) => group.id === ann.id)!.position = ann.position;
+      }
       passthrough.push(raw);
     }
   }

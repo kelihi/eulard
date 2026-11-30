@@ -5,7 +5,8 @@ import { parseAnnotations, serializeAnnotation } from "./annotations";
 /** A geometry gesture edits annotations only. Keep the authored Mermaid intact. */
 export function writeCanvasGeometry(code: string, nodes: Node[], resizedIds: Set<string>): string {
   const newline = code.includes("\r\n") ? "\r\n" : "\n";
-  const lines = code.split(newline);
+  // Retain the separator of each line, including mixed CRLF and LF documents.
+  const lines = code.split(/(\r?\n)/);
   const existing = new Map<string, { index: number; annotation: NodeAnnotation }>();
   lines.forEach((line, index) => {
     if (!line.trimStart().startsWith("%%@")) return;
@@ -14,7 +15,7 @@ export function writeCanvasGeometry(code: string, nodes: Node[], resizedIds: Set
   });
   const byId = new Map(nodes.map((node) => [node.id, node]));
   for (const node of nodes) {
-    if (node.type === "subgraph") continue;
+    if (node.type === "subgraph" && !node.data.empty) continue;
     const position = { ...node.position };
     let parentId = node.parentId;
     while (parentId) {
@@ -38,8 +39,8 @@ export function writeCanvasGeometry(code: string, nodes: Node[], resizedIds: Set
     if (entry) {
       lines[entry.index] = lines[entry.index].replace(/\S.*$/, () => directive);
     } else {
-      lines.push(`    ${directive}`);
+      lines.push(newline, `    ${directive}`);
     }
   }
-  return lines.join(newline);
+  return lines.join("");
 }

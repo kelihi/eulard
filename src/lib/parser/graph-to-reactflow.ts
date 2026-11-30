@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import type { Node, Edge } from "@xyflow/react";
+import { MarkerType } from "@xyflow/react";
 import type { FlowchartGraph, NodeStyleOverride, EdgeStyleOverride } from "@/types/graph";
 
 /**
@@ -116,6 +117,7 @@ export function graphToReactFlow(
     source: e.source,
     target: e.target,
     type: "custom",
+    markerEnd: { type: MarkerType.ArrowClosed, color: e.style?.lineColor ?? graph.globalEdgeStyle?.lineColor },
     animated: e.type === "dotted",
     style: {
       ...(e.type === "thick" ? { strokeWidth: 3 } : {}),
@@ -136,6 +138,7 @@ function nestInSubgraphs(nodes: Node<FlowNodeData>[], subgraphs: FlowchartGraph[
   if (!subgraphs.length) return nodes;
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const groups: Node<FlowNodeData>[] = [];
+  let emptyX = nodes.reduce((right, n) => Math.max(right, n.position.x + n.width! + 60), 0);
   // The parser closes inner subgraphs first. Measure them in absolute space,
   // then convert all children to React Flow's parent-relative coordinates.
   for (const group of subgraphs) {
@@ -143,10 +146,11 @@ function nestInSubgraphs(nodes: Node<FlowNodeData>[], subgraphs: FlowchartGraph[
       ...group.nodeIds.map((id) => byId.get(id)!),
       ...groups.filter((node) => node.parentId === group.id),
     ];
-    const left = Math.min(...children.map((n) => n.position.x)) - 30;
-    const top = Math.min(...children.map((n) => n.position.y)) - 62;
-    const right = Math.max(...children.map((n) => n.position.x + n.width!)) + 30;
-    const bottom = Math.max(...children.map((n) => n.position.y + n.height!)) + 30;
+    const empty = children.length === 0;
+    const left = empty ? group.position?.x ?? emptyX : Math.min(...children.map((n) => n.position.x)) - 30;
+    const top = empty ? group.position?.y ?? 0 : Math.min(...children.map((n) => n.position.y)) - 62;
+    const right = empty ? left + 180 : Math.max(...children.map((n) => n.position.x + n.width!)) + 30;
+    const bottom = empty ? top + 96 : Math.max(...children.map((n) => n.position.y + n.height!)) + 30;
     const container: Node<FlowNodeData> = {
       id: group.id,
       type: "subgraph",
@@ -154,12 +158,13 @@ function nestInSubgraphs(nodes: Node<FlowNodeData>[], subgraphs: FlowchartGraph[
       position: { x: left, y: top },
       width: Math.max(right - left, estimateNodeSize(group.label).width),
       height: bottom - top,
-      data: { label: group.label, mermaidType: "subgraph" },
+      data: { label: group.label, mermaidType: "subgraph", empty },
       selectable: false,
       connectable: false,
       zIndex: -1,
     };
     byId.set(group.id, container);
+    if (empty) emptyX = Math.max(emptyX, left + container.width! + 60);
     groups.push(container);
     for (const child of children) child.parentId = group.id;
   }

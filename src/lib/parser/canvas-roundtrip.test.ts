@@ -69,11 +69,40 @@ describe("canvas editing", () => {
     expect(graphToMermaid(mermaidToGraph(result)!)).toBe(result);
   });
 
+  it("updates the intended line of a mixed-ending document without touching adjacent edges", () => {
+    const code = "flowchart LR\r\n  %%@ node A pos=10,20\n  A --> B\r\n  C";
+    const nodes = graphToReactFlow(mermaidToGraph(code)!).nodes;
+    nodes.find((n) => n.id === "A")!.position = { x: 50, y: 40 };
+    expect(writeCanvasGeometry(code, nodes, new Set())).toContain(code.replace("10,20", "50,40"));
+  });
+
   it("preserves class membership on nodes inside an edge chain", () => {
     const code = "flowchart LR\n  A --> B[End]:::urgent --> Ship\n  classDef urgent fill:red";
     const graph = mermaidToGraph(code)!;
     expect(graph.edges).toHaveLength(2);
     expect(graphToMermaid(graph)).toContain("class B urgent");
+  });
+
+  it("keeps a group editable and movable after its last child is deleted", () => {
+    const graph = mermaidToGraph("flowchart TB\nsubgraph Department\nOnly\nend\nOutside")!;
+    graph.nodes = graph.nodes.filter((node) => node.id !== "Only");
+    const code = graphToMermaid(graph);
+    const nodes = graphToReactFlow(mermaidToGraph(code)!).nodes;
+    const group = nodes.find((n) => n.id === "Department")!;
+    expect(group.data.empty).toBe(true);
+    group.position = { x: 80, y: 120 };
+    const edited = writeCanvasGeometry(code, nodes, new Set());
+    const reloaded = graphToReactFlow(mermaidToGraph(edited)!).nodes;
+    expect(reloaded.find((n) => n.id === "Department")?.position).toEqual(group.position);
+  });
+
+  it("maps historical numeric edge styles to their original source line after a chain", () => {
+    const code = "flowchart LR\nA --> B --> C\nD --> E";
+    const migrated = migrateSidecarToCode({
+      code, positions: null, styleOverrides: JSON.stringify({ edges: { e1: { lineColor: "red" } } }),
+    });
+    expect(migrated).toContain("%%@ edge D->E color=red");
+    expect(migrated).not.toContain("%%@ edge B->C");
   });
 
   it("migrates legacy data once and preserves newer authored values and source", () => {
