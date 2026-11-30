@@ -5,7 +5,7 @@ import type {
   NodeStyleOverride,
   EdgeStyleOverride,
 } from "@/types/graph";
-import { migrateSidecarToCode } from "@/lib/parser/migrate-sidecar";
+import { migrateSidecarDraft } from "@/lib/parser/migrate-sidecar";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
 import { graphToMermaid } from "@/lib/parser/graph-to-mermaid";
 import {
@@ -25,6 +25,7 @@ interface DiagramStore {
   syncState: "idle" | "ai-streaming" | "saving";
   error: string | null;
   saveError: string | null;
+  migratedSidecars: { clearPositions: boolean; clearStyles: boolean };
   selectedNodeIds: string[];
   selectedEdgeIds: string[];
 
@@ -174,6 +175,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
   syncState: "idle",
   error: null,
   saveError: null,
+  migratedSidecars: { clearPositions: false, clearStyles: false },
   selectedNodeIds: [],
   selectedEdgeIds: [],
   undoStack: [],
@@ -373,7 +375,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     undoTimeout = null;
 
     // Project legacy styles into the editor without writing on open.
-    const migratedCode = migrateSidecarToCode({
+    const { code: migratedCode, clearPositions, clearStyles } = migrateSidecarDraft({
       code: data.code,
       positions: data.positions,
       styleOverrides: data.styleOverrides,
@@ -391,6 +393,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
 
     set({
       diagram,
+      migratedSidecars: { clearPositions, clearStyles },
       documentLoad: load,
       isDirty: !!draft,
       saveError: draft ? draft.saveError ?? "Recovered an unsaved draft. Review it and save." : null,
@@ -422,7 +425,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
 
     const save = async () => {
       while (get().isDirty) {
-        const { diagram, syncState } = get();
+        const { diagram, syncState, migratedSidecars } = get();
         if (!diagram || diagram.id !== id) return;
         if (!diagram.title.trim() || diagram.title.length > 200) {
           set({ saveError: "Enter a title between 1 and 200 characters." });
@@ -432,7 +435,13 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
         const res = await fetch(`/api/diagrams/${id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: diagram.title, code: diagram.code, baseRevision: diagram.revision }),
+          body: JSON.stringify({
+            title: diagram.title,
+            code: diagram.code,
+            baseRevision: diagram.revision,
+            ...(migratedSidecars.clearPositions && { positions: null }),
+            ...(migratedSidecars.clearStyles && { styleOverrides: null }),
+          }),
           keepalive,
         });
         if (!res.ok) {
@@ -444,7 +453,11 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
         const current = get().diagram;
         if (!current || current.id !== id || editorAccount !== account) return;
         set({
-          diagram: { ...current, revision: saved.revision, updatedAt: saved.updatedAt },
+          diagram: {
+            ...current, revision: saved.revision, updatedAt: saved.updatedAt,
+            positions: saved.positions, styleOverrides: saved.styleOverrides,
+          },
+          migratedSidecars: { clearPositions: false, clearStyles: false },
           isDirty: current.title !== diagram.title || current.code !== diagram.code,
           saveError: null,
         });

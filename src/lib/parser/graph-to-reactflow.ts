@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import type { Node, Edge } from "@xyflow/react";
+import { MarkerType } from "@xyflow/react";
 import type { FlowchartGraph, NodeStyleOverride, EdgeStyleOverride } from "@/types/graph";
 
 /**
@@ -116,6 +117,8 @@ export function graphToReactFlow(
     source: e.source,
     target: e.target,
     type: "custom",
+    // React Flow's marker accepts null to inherit its themed edge stroke.
+    markerEnd: { type: MarkerType.ArrowClosed, color: e.style?.lineColor ?? graph.globalEdgeStyle?.lineColor ?? null },
     animated: e.type === "dotted",
     style: {
       ...(e.type === "thick" ? { strokeWidth: 3 } : {}),
@@ -129,5 +132,51 @@ export function graphToReactFlow(
     } satisfies FlowEdgeData,
   }));
 
-  return { nodes, edges };
+  return { nodes: nestInSubgraphs(nodes, graph.subgraphs), edges };
+}
+
+function nestInSubgraphs(nodes: Node<FlowNodeData>[], subgraphs: FlowchartGraph["subgraphs"]) {
+  if (!subgraphs.length) return nodes;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const groups: Node<FlowNodeData>[] = [];
+  let emptyX = nodes.reduce((right, n) => Math.max(right, n.position.x + n.width! + 60), 0);
+  // The parser closes inner subgraphs first. Measure them in absolute space,
+  // then convert all children to React Flow's parent-relative coordinates.
+  for (const group of subgraphs) {
+    const children = [
+      ...group.nodeIds.map((id) => byId.get(id)!),
+      ...groups.filter((node) => node.parentId === group.id),
+    ];
+    const empty = children.length === 0;
+    const left = empty ? group.position?.x ?? emptyX : Math.min(...children.map((n) => n.position.x)) - 30;
+    const top = empty ? group.position?.y ?? 0 : Math.min(...children.map((n) => n.position.y)) - 62;
+    const right = empty ? left + 180 : Math.max(...children.map((n) => n.position.x + n.width!)) + 30;
+    const bottom = empty ? top + 96 : Math.max(...children.map((n) => n.position.y + n.height!)) + 30;
+    const container: Node<FlowNodeData> = {
+      id: group.id,
+      type: "subgraph",
+      parentId: group.parentSubgraph,
+      position: { x: left, y: top },
+      width: Math.max(right - left, estimateNodeSize(group.label).width),
+      height: bottom - top,
+      data: { label: group.label, mermaidType: "subgraph", empty },
+      selectable: false,
+      connectable: false,
+      zIndex: -1,
+    };
+    byId.set(group.id, container);
+    if (empty) emptyX = Math.max(emptyX, left + container.width! + 60);
+    groups.push(container);
+    for (const child of children) child.parentId = group.id;
+  }
+
+  // React Flow needs parents before children in its node array.
+  return [...groups.reverse(), ...nodes].map((node) => {
+    const parent = node.parentId && byId.get(node.parentId);
+    if (!parent) return node;
+    return { ...node, position: {
+      x: node.position.x - parent.position.x,
+      y: node.position.y - parent.position.y,
+    } };
+  });
 }

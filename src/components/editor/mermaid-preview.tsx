@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useDiagramStore } from "@/stores/diagram-store";
+import { getMermaidInitConfig } from "@/lib/mermaid-theme";
 import type { DiagramStyles } from "@/types/graph";
 import { parseAnnotations, stylesFromCode } from "@/lib/parser/annotations";
 import {
@@ -27,13 +28,8 @@ async function getMermaid() {
   if (!mermaidInstance) {
     mermaidInstance = await import("mermaid");
     mermaidInstance.default.initialize({
-      startOnLoad: false,
-      securityLevel: "loose",
+      ...getMermaidInitConfig(),
       theme: "default",
-      flowchart: {
-        htmlLabels: true,
-        useMaxWidth: false,
-      },
     });
   }
   return mermaidInstance.default;
@@ -327,6 +323,7 @@ export function MermaidPreview() {
           if (svgEl) {
             const styles = stylesFromCodeAndSidecar(code, styleOverridesJson);
             applyStylesToSvg(svgEl, styles);
+            containerRef.current.dataset.exportPreview = code;
           }
 
           setParseError(null);
@@ -597,6 +594,7 @@ export function MermaidPreview() {
       >
         <div
           ref={containerRef}
+          data-export-preview=""
           className="mermaid-preview p-4 flex items-start justify-center origin-center"
           style={{
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,

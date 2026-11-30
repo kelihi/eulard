@@ -657,7 +657,7 @@ async function handleToolCall(toolCall: { toolName: string; args: unknown }): Pr
     const result = applyAddNodes(parsed.graph, args.nodes);
     if (!result.ok) return result.error;
 
-    const laid = incrementalLayout(result.graph, args.nodes.map((n) => n.id));
+    const laid = incrementalLayout(result.graph, args.nodes.filter((n) => !n.position).map((n) => n.id));
     const newCode = graphToMermaid(laid);
     useDiagramStore.getState().setCode(newCode);
     return `Added ${args.nodes.length} node(s): ${args.nodes.map((n) => n.id).join(", ")}`;

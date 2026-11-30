@@ -25,6 +25,8 @@ export interface GraphNode {
   label: string;
   type: MermaidNodeType;
   position: { x: number; y: number };
+  /** Source annotations distinguish a deliberate origin from an unplaced node. */
+  hasExplicitPosition?: boolean;
   size?: { width: number; height: number };
   style?: NodeStyleOverride;
 }
@@ -43,6 +45,8 @@ export interface GraphSubgraph {
   label: string;
   nodeIds: string[];
   parentSubgraph?: string;
+  /** Empty groups have no child geometry from which to derive their bounds. */
+  position?: { x: number; y: number };
 }
 
 export interface FlowchartGraph {

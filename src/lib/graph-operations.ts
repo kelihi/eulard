@@ -92,6 +92,7 @@ export function applyAddNodes(
     label: n.label,
     type: n.type ?? "default",
     position: n.position ?? { x: 0, y: 0 },
+    hasExplicitPosition: n.position !== undefined,
     size: n.size,
     style: n.style,
   }));
@@ -129,22 +130,10 @@ export function applyRemoveNodes(
       edges: graph.edges.filter(
         (e) => !removeSet.has(e.source) && !removeSet.has(e.target)
       ),
-      subgraphs: (() => {
-        const updated = graph.subgraphs.map((sg) => ({
-          ...sg,
-          nodeIds: sg.nodeIds.filter((nid) => !removeSet.has(nid)),
-        }));
-        const removedSgIds = new Set(
-          updated.filter((sg) => sg.nodeIds.length === 0).map((sg) => sg.id)
-        );
-        return updated
-          .filter((sg) => sg.nodeIds.length > 0)
-          .map((sg) =>
-            sg.parentSubgraph && removedSgIds.has(sg.parentSubgraph)
-              ? { ...sg, parentSubgraph: undefined }
-              : sg
-          );
-      })(),
+      subgraphs: graph.subgraphs.map((group) => ({
+        ...group,
+        nodeIds: group.nodeIds.filter((id) => !removeSet.has(id)),
+      })),
     },
   };
 }
@@ -178,9 +167,9 @@ export function applyUpdateNodes(
           ...node,
           ...(update.label !== undefined && { label: update.label }),
           ...(update.type !== undefined && { type: update.type }),
-          ...(update.position !== undefined && { position: update.position }),
+          ...(update.position !== undefined && { position: update.position, hasExplicitPosition: true }),
           ...(update.size !== undefined && { size: update.size }),
-          ...(update.style !== undefined && { style: update.style }),
+          ...(update.style !== undefined && { style: { ...node.style, ...update.style } }),
         };
       }),
     },

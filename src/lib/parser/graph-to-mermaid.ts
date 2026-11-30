@@ -14,7 +14,8 @@ import type { NodeAnnotation, EdgeAnnotation } from "@/types/annotations";
  */
 export function graphToMermaid(graph: FlowchartGraph): string {
   const lines: string[] = [];
-  const emitPositions = graph.nodes.some(
+  const explicitPositions = graph.nodes.some((node) => node.hasExplicitPosition);
+  const emitPositions = !explicitPositions && graph.nodes.some(
     (n) => n.position.x !== 0 || n.position.y !== 0
   );
 
@@ -27,20 +28,11 @@ export function graphToMermaid(graph: FlowchartGraph): string {
     }
   }
 
-  const edgesInSubgraphs = new Set<string>();
-  for (const sg of graph.subgraphs) {
-    const sgNodeSet = new Set(sg.nodeIds);
-    for (const edge of graph.edges) {
-      if (sgNodeSet.has(edge.source) && sgNodeSet.has(edge.target)) {
-        edgesInSubgraphs.add(edge.id);
-      }
-    }
-  }
-
+  const connected = new Set(graph.edges.flatMap((edge) => [edge.source, edge.target]));
   for (const node of graph.nodes) {
     if (nodesInSubgraphs.has(node.id)) continue;
     const def = nodeToMermaid(node);
-    if (def !== node.id) {
+    if (def !== node.id || !connected.has(node.id)) {
       lines.push(`    ${def}`);
     }
   }
@@ -63,15 +55,8 @@ export function graphToMermaid(graph: FlowchartGraph): string {
     for (const node of graph.nodes) {
       if (!sgNodeSet.has(node.id)) continue;
       const def = nodeToMermaid(node);
-      if (def !== node.id) {
-        lines.push(`${indent}    ${def}`);
-      }
-    }
-
-    for (const edge of graph.edges) {
-      if (sgNodeSet.has(edge.source) && sgNodeSet.has(edge.target)) {
-        lines.push(`${indent}    ${edgeToMermaid(edge)}`);
-      }
+      // A bare member can be connected by an edge declared outside this group.
+      lines.push(`${indent}    ${def}`);
     }
 
     lines.push(`${indent}end`);
@@ -83,15 +68,12 @@ export function graphToMermaid(graph: FlowchartGraph): string {
     }
   }
 
-  for (const edge of graph.edges) {
-    if (!edgesInSubgraphs.has(edge.id)) {
-      lines.push(`    ${edgeToMermaid(edge)}`);
-    }
-  }
+  // Membership is explicit above. Keep edge order stable for linkStyle indices.
+  for (const edge of graph.edges) lines.push(`    ${edgeToMermaid(edge)}`);
 
   const annotationLines: string[] = [];
   for (const node of graph.nodes) {
-    const ann = nodeAnnotation(node, emitPositions);
+    const ann = nodeAnnotation(node, !!node.hasExplicitPosition || emitPositions);
     if (ann) annotationLines.push(`    ${serializeAnnotation(ann)}`);
   }
   for (const edge of graph.edges) {
@@ -104,6 +86,12 @@ export function graphToMermaid(graph: FlowchartGraph): string {
 
   if (graph.passthrough?.length) {
     lines.push(...graph.passthrough);
+  }
+
+  for (const group of graph.subgraphs) {
+    if (group.position) {
+      lines.push("    " + serializeAnnotation({ kind: "node", id: group.id, position: group.position }));
+    }
   }
 
   return lines.join("\n");

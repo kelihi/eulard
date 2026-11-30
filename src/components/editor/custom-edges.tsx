@@ -58,6 +58,7 @@ function EditableEdge({
   const label = edgeData?.edgeLabel ?? "";
   const onRenameEdge = edgeData?.onRenameEdge;
   const { pathStyle, labelStyle } = useEdgeStyles(edgeData?.edgeId ?? id);
+  const lineStyle = { ...pathStyle, ...style };
 
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(label);
@@ -120,9 +121,10 @@ function EditableEdge({
       <BaseEdge
         id={id}
         path={edgePath}
+        data-export-stroke={lineStyle.stroke}
+        data-export-width={lineStyle.strokeWidth}
         style={{
-          ...style,
-          ...pathStyle,
+          ...lineStyle,
           ...(selected ? { stroke: "var(--primary)", strokeWidth: 3 } : {}),
         }}
         markerEnd={markerEnd}
@@ -148,9 +150,15 @@ function EditableEdge({
             />
           ) : label ? (
             <div
+              data-export-edge-label
               onDoubleClick={handleDoubleClick}
               className="cursor-pointer rounded-full bg-[var(--background)] px-2.5 py-1 text-xs text-[var(--foreground)] border border-[var(--border)] shadow-[0_1px_3px_rgba(0,0,0,0.06)] hover:border-[var(--primary)] hover:shadow-[0_2px_6px_rgba(99,102,241,0.1)] transition-all duration-150"
-              style={{ fontSize: "11px", ...labelStyle }}
+              style={{
+                ...labelStyle,
+                fontSize: style?.fontSize ?? labelStyle.fontSize ?? "11px",
+                fontFamily: style?.fontFamily ?? labelStyle.fontFamily,
+                color: style?.color ?? labelStyle.color,
+              }}
             >
               {label}
             </div>
