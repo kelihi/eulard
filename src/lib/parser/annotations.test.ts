@@ -55,6 +55,24 @@ describe("parseAnnotations — happy path", () => {
 });
 
 describe("parseAnnotations — error handling", () => {
+  it.each([
+    ["pos", "12"], ["size", "200"],
+    ["pos", ",4"], ["size", "200x"],
+    ["pos", "1,2,3"], ["size", "2x3x4"],
+    ["pos", "Infinity,1"], ["size", "1x1e999"],
+    ["pos", "1, "], ["size", "badx4"],
+  ])("reports malformed node geometry %s=%s and continues parsing", (key, value) => {
+    const raw = `    %%@ node A ${key}="${value}" fill=#abc`;
+    const code = ["flowchart TB", raw, "%%@ node B pos=-2.5,0 size=10.5x20 fill=#abc"].join("\n");
+    expect(parseAnnotations(code)).toEqual({
+      malformed: [{ lineNumber: 2, raw, reason: `invalid ${key} "${value}"` }],
+      annotations: [{
+        kind: "node", id: "B", position: { x: -2.5, y: 0 },
+        size: { width: 10.5, height: 20 }, style: { backgroundColor: "#abc" },
+      }],
+    });
+  });
+
   it("records malformed lines without throwing", () => {
     const code = `flowchart TB
     A[Start]

@@ -108,6 +108,15 @@ function tokensToAttrs(tokens: string[]): Record<string, string> {
   return attrs;
 }
 
+function parseGeometryPair(key: "pos" | "size", value: string): [number, number] {
+  const parts = value.split(key === "pos" ? "," : "x");
+  const [first, second] = parts.map(part => part.trim() === "" ? NaN : Number(part));
+  if (parts.length !== 2 || !Number.isFinite(first) || !Number.isFinite(second)) {
+    throw new Error(`invalid ${key} "${value}"`);
+  }
+  return [first, second];
+}
+
 function buildNodeAnnotation(id: string, attrs: Record<string, string>): NodeAnnotation {
   const ann: NodeAnnotation = { kind: "node", id };
   const extra: Record<string, string> = {};
@@ -115,17 +124,13 @@ function buildNodeAnnotation(id: string, attrs: Record<string, string>): NodeAnn
   for (const [key, value] of Object.entries(attrs)) {
     switch (key) {
       case "pos": {
-        const [x, y] = value.split(",").map(Number);
-        if (Number.isNaN(x) || Number.isNaN(y))
-          throw new Error(`invalid pos "${value}"`);
+        const [x, y] = parseGeometryPair(key, value);
         ann.position = { x, y };
         break;
       }
       case "size": {
-        const [w, h] = value.split("x").map(Number);
-        if (Number.isNaN(w) || Number.isNaN(h))
-          throw new Error(`invalid size "${value}"`);
-        ann.size = { width: w, height: h };
+        const [width, height] = parseGeometryPair(key, value);
+        ann.size = { width, height };
         break;
       }
       case "shape":
