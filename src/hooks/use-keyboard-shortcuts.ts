@@ -151,12 +151,6 @@ export function useKeyboardShortcuts({ onToggleSidebar, onToggleCode, onToggleCh
         return;
       }
 
-      if (mod && e.key.toLowerCase() === "z" && e.shiftKey) {
-        e.preventDefault();
-        redo();
-        return;
-      }
-
       // Sidebar toggle
       if (onToggleSidebar && matchesShortcut(e, sidebarShortcut)) {
         e.preventDefault();
@@ -176,6 +170,11 @@ export function useKeyboardShortcuts({ onToggleSidebar, onToggleCode, onToggleCh
         e.preventDefault();
         onToggleChat();
         return;
+      }
+
+      if (mod && e.key.toLowerCase() === "z" && e.shiftKey) {
+        e.preventDefault();
+        redo();
       }
     },
     [saveDiagram, undo, redo, onToggleSidebar, sidebarShortcut, onToggleCode, codeShortcut, onToggleChat, chatShortcut]
