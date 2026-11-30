@@ -85,11 +85,14 @@ describe("canvas editing", () => {
 
   it("keeps a group editable and movable after its last child is deleted", () => {
     const graph = mermaidToGraph("flowchart TB\nsubgraph Department\nOnly\nend\nOutside")!;
+    const original = graphToReactFlow(graph).nodes.find((node) => node.id === "Department")!;
+    graph.subgraphs[0].position = original.position;
     graph.nodes = graph.nodes.filter((node) => node.id !== "Only");
     const code = graphToMermaid(graph);
     const nodes = graphToReactFlow(mermaidToGraph(code)!).nodes;
     const group = nodes.find((n) => n.id === "Department")!;
     expect(group.data.empty).toBe(true);
+    expect(group.position).toEqual(original.position);
     group.position = { x: 80, y: 120 };
     const edited = writeCanvasGeometry(code, nodes, new Set());
     const reloaded = graphToReactFlow(mermaidToGraph(edited)!).nodes;

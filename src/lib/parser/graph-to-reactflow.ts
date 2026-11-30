@@ -117,7 +117,8 @@ export function graphToReactFlow(
     source: e.source,
     target: e.target,
     type: "custom",
-    markerEnd: { type: MarkerType.ArrowClosed, color: e.style?.lineColor ?? graph.globalEdgeStyle?.lineColor },
+    // React Flow's marker accepts null to inherit its themed edge stroke.
+    markerEnd: { type: MarkerType.ArrowClosed, color: e.style?.lineColor ?? graph.globalEdgeStyle?.lineColor ?? null },
     animated: e.type === "dotted",
     style: {
       ...(e.type === "thick" ? { strokeWidth: 3 } : {}),
