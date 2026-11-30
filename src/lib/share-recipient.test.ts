@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getUserByEmail, insertPendingRecipient, type UserRow } from "@/lib/db";
 import { getShareRecipient } from "@/lib/share-recipient";
-import { PENDING_INVITE, verifiedGoogleEmail } from "@/lib/sign-in-policy";
+import { isOrganizationEmail, PENDING_INVITE, verifiedGoogleEmail } from "@/lib/sign-in-policy";
 
 vi.mock("@/lib/db", () => ({ getUserByEmail: vi.fn(), insertPendingRecipient: vi.fn() }));
 
@@ -48,6 +48,12 @@ describe("Google sign-in", () => {
   it("accepts a verified Workspace identity in an allowed domain", () => {
     expect(verifiedGoogleEmail(email, profile)).toBe(true);
   });
+  it("uses the same case-insensitive domain membership for sharing and sign-in", () => {
+    vi.stubEnv("AUTH_GOOGLE_ALLOWED_DOMAINS", "Other.invalid, Workspace.INVALID ");
+    expect(verifiedGoogleEmail(email, profile)).toBe(true);
+    expect(isOrganizationEmail("recipient@WORKSPACE.invalid")).toBe(true);
+    expect(isOrganizationEmail("recipient@external.invalid")).toBe(false);
+  });
   it("requires verified email, a matching address and an authoritative Google identity", () => {
     expect(verifiedGoogleEmail(email, { ...profile, email_verified: false })).toBe(false);
     expect(verifiedGoogleEmail(email, { ...profile, email: "other@workspace.invalid" })).toBe(false);
@@ -58,5 +64,6 @@ describe("Google sign-in", () => {
     expect(verifiedGoogleEmail(gmail.email, gmail)).toBe(false);
     vi.stubEnv("AUTH_GOOGLE_ALLOWED_DOMAINS", "");
     expect(verifiedGoogleEmail(gmail.email, gmail)).toBe(true);
+    expect(isOrganizationEmail(gmail.email)).toBe(false);
   });
 });
