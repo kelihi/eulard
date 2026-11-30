@@ -147,4 +147,14 @@ describe("serializeAnnotation — round trip", () => {
     };
     expect(serializeAnnotation(ann)).toBe("%%@ node A weight=99");
   });
+
+  it.each([
+    '%%@ node Dept pos=20,30 fill="rgb(1, 2, 3)" future=42',
+    '%%@ edge A->B color="rgb(1, 2, 3)"',
+    '%%@ defaults node stroke="rgb(1, 2, 3)"',
+  ])("keeps a quoted color valid on round trip: %s", (directive) => {
+    const original = parseAnnotations(directive);
+    expect(original.malformed).toEqual([]);
+    expect(parseAnnotations(serializeAnnotation(original.annotations[0]))).toEqual(original);
+  });
 });
