@@ -69,6 +69,13 @@ describe("canvas editing", () => {
     expect(graphToMermaid(mermaidToGraph(result)!)).toBe(result);
   });
 
+  it("updates the intended line of a mixed-ending document without touching adjacent edges", () => {
+    const code = "flowchart LR\r\n  %%@ node A pos=10,20\n  A --> B\r\n  C";
+    const nodes = graphToReactFlow(mermaidToGraph(code)!).nodes;
+    nodes.find((n) => n.id === "A")!.position = { x: 50, y: 40 };
+    expect(writeCanvasGeometry(code, nodes, new Set())).toContain(code.replace("10,20", "50,40"));
+  });
+
   it("preserves class membership on nodes inside an edge chain", () => {
     const code = "flowchart LR\n  A --> B[End]:::urgent --> Ship\n  classDef urgent fill:red";
     const graph = mermaidToGraph(code)!;
