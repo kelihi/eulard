@@ -101,4 +101,12 @@ describe("migrateSidecarToCode", () => {
     const result = migrateSidecarDraft({ code, styleOverrides: '{"nodes":{"A":{"fontSize":20}}}', positions: '{"C":{"x":6,"y":7}}' });
     expect(result).toEqual({ code: code + "\n    %%@ node A fontSize=20", clearStyles: true, clearPositions: false });
   });
+
+  it("recovers existing nodes' positions even when another entry cannot be retired", () => {
+    const code = "flowchart LR\nA --> B";
+    const sidecars = { styleOverrides: null, positions: '{"A":{"x":20,"y":10},"absent":{"x":90,"y":4},"B":null}' };
+    const result = migrateSidecarDraft({ code, ...sidecars });
+    expect(result).toEqual({ code: code + "\n    %%@ node A pos=20,10", clearStyles: false, clearPositions: false });
+    expect(migrateSidecarDraft({ code: result.code, ...sidecars })).toEqual(result);
+  });
 });

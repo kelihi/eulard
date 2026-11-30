@@ -12,7 +12,7 @@ interface SidecarInputs {
 // Only retire a column when *every* entry can be represented in this version
 // of the annotation format. Unknown keys, ambiguous edges or malformed JSON
 // leave that column available to the legacy renderer.
-const positionMap = z.record(z.object({ x: z.number().finite(), y: z.number().finite() }).strict());
+const positionSchema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 const color = z.string().min(1).regex(/^[^\s"=]+$/).optional();
 const typography = {
   fontColor: color,
@@ -56,13 +56,18 @@ export function migrateSidecarDraft({ code, positions, styleOverrides }: Sidecar
   if (malformed.length) return result;
   const additions: Annotation[] = [];
   if (positions !== null) {
-    const map = readColumn(positions, positionMap);
-    if (map && Object.keys(map).every(id => ids.has(id))) {
+    const map = readColumn(positions, z.record(z.unknown()));
+    if (map) {
       const positioned = new Set(annotations.flatMap(a => a.kind === "node" && a.position ? [a.id] : []));
-      for (const [id, position] of Object.entries(map)) {
-        if (!positioned.has(id)) additions.push({ kind: "node", id, position });
-      }
       result.clearPositions = true;
+      for (const [id, value] of Object.entries(map)) {
+        const position = positionSchema.safeParse(value);
+        if (!ids.has(id) || !position.success) {
+          result.clearPositions = false;
+        } else if (!positioned.has(id)) {
+          additions.push({ kind: "node", id, position: position.data });
+        }
+      }
     }
   }
 
