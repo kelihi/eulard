@@ -63,6 +63,7 @@ function VisualCanvasInner() {
 
   const [nodes, setNodes] = useState<Node[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
+  const [renderedCode, setRenderedCode] = useState("");
   const graphRef = useRef<FlowchartGraph | null>(null);
   const generationRef = useRef(0);
   const isDraggingRef = useRef(false);
@@ -80,10 +81,11 @@ function VisualCanvasInner() {
 
   // Sync code back to store from graph
   const syncGraphToCode = useCallback(
-    (updatedGraph: FlowchartGraph) => {
+    (updatedGraph: FlowchartGraph, geometryAlreadyRendered = false) => {
       graphRef.current = updatedGraph;
       const newCode = graphToMermaid(updatedGraph);
-      codeFromCanvasRef.current = newCode;
+      codeFromCanvasRef.current = geometryAlreadyRendered ? newCode : null;
+      if (geometryAlreadyRendered) setRenderedCode(newCode);
       setCode(newCode);
     },
     [setCode]
@@ -203,6 +205,7 @@ function VisualCanvasInner() {
       const { nodes: newNodes, edges: newEdges } = graphToReactFlow(layoutGraph, onRenameNode, isLocked);
       setNodes(newNodes);
       setEdges(injectEdgeCallbacks(newEdges));
+      setRenderedCode(code);
     }, 400);
 
     return () => clearTimeout(timer);
@@ -240,7 +243,7 @@ function VisualCanvasInner() {
             graphRef.current,
             updatedNodes
           );
-          syncGraphToCode(updatedGraph);
+          syncGraphToCode(updatedGraph, true);
         }
 
         return updatedNodes;
@@ -562,7 +565,7 @@ function VisualCanvasInner() {
   );
 
   return (
-    <div className="h-full w-full relative">
+    <div className="h-full w-full relative" data-export-canvas={renderedCode}>
       <CanvasToolbar
         onAddNode={(shape) => {
           if (!graphRef.current) return;
