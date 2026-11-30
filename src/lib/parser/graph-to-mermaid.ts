@@ -6,7 +6,7 @@ import type {
   NodeStyleOverride,
   EdgeStyleOverride,
 } from "@/types/graph";
-import { serializeAnnotation } from "./annotations";
+import { parseAnnotations, serializeAnnotation } from "./annotations";
 import type { NodeAnnotation, EdgeAnnotation } from "@/types/annotations";
 
 /**
@@ -87,7 +87,21 @@ export function graphToMermaid(graph: FlowchartGraph): string {
   if (graph.passthrough?.length) {
     const original = graph.linkStyleEdgeOrder;
     const indices = new Map(graph.edges.map((edge, index) => [edge.id, index]));
+    const endpointCounts = new Map<string, number>();
+    for (const edge of graph.edges) {
+      const key = `${edge.source}->${edge.target}`;
+      endpointCounts.set(key, (endpointCounts.get(key) ?? 0) + 1);
+    }
     for (const line of graph.passthrough) {
+      // A retained style had no unique target when parsed. After a deletion
+      // or insertion, preserve the text without activating it on a new target.
+      if (/^\s*%%@\s+edge\s/.test(line)) {
+        const ann = parseAnnotations(line).annotations[0];
+        if (ann?.kind === "edge" && ann.style && endpointCounts.get(`${ann.source}->${ann.target}`) === 1) {
+          lines.push(line.replace("%%@", "%% %%@"));
+          continue;
+        }
+      }
       const selector = original && /^(\s*linkStyle\s+)(\d+(?:[ \t]*,[ \t]*\d+)*)(?=[\s;]|$)/.exec(line);
       if (!selector || !original) {
         lines.push(line);
