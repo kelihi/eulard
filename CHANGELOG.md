@@ -6,6 +6,8 @@ All notable changes to Eulard will be documented in this file.
 
 ### Bug Fixes
 
+- render parallel connections on separate canvas paths and preserve their native line color and width in both views (25a441c)
+- honor configured model aliases verified by the Anthropic Models API (bf03f62)
 - allow cancelling a new edge style before entering a value (c2349fe)
 - skip retired chat models after a catalog lookup (af490a9)
 - give pane shortcuts precedence over canvas editing (563b538)
