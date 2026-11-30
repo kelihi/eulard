@@ -83,6 +83,18 @@ it("targets only missing native properties with preview defaults", () => {
 });
 
 describe("stylesFromCodeAndSidecar", () => {
+  it("applies unique-edge aliases in source order before resolving the visible width and markers", () => {
+    const edges = [{ start: "A", end: "B", id: "express" }];
+    const source = ["flowchart LR", "A express@--> B", "%%@ edge A->B#0 width=2 color=teal",
+      "%%@ edge A->B width=4 fontColor=navy", "%%@ edge A->B#0 width=0"].join("\n");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.innerHTML = '<path class="flowchart-link" id="express" marker-end="url(#point)"/>';
+    const styles = stylesFromCodeAndSidecar(source, null, edges);
+    applyStylesToSvg(svg, styles, edges);
+    expect(svg.querySelector("path")!.hasAttribute("data-eulard-no-markers")).toBe(true);
+    expect(styles.edges).toEqual({ "A->B": { lineColor: "teal", fontColor: "navy", lineThickness: 0 } });
+  });
+
   it("targets the path of a unique hidden link while ignoring ambiguous endpoint overrides", () => {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.innerHTML = ["L_A_B_0", "L_A_B_2", "L_B_C_3", "L_B_CD_4"].map(id =>

@@ -6,7 +6,7 @@ import { getMermaidInitConfig } from "@/lib/mermaid-theme";
 import type { FlowDB } from "mermaid/dist/diagrams/flowchart/flowDb.js";
 import type { FlowEdge } from "mermaid/dist/diagrams/flowchart/types.js";
 import type { DiagramStyles } from "@/types/graph";
-import { parseAnnotations, stylesFromCode } from "@/lib/parser/annotations";
+import { edgeAnnotationKey, parseAnnotations, stylesFromCode } from "@/lib/parser/annotations";
 import { isLineColor } from "@/lib/parser/native-link-styles";
 import { parseMermaidSource } from "@/lib/parser/parse-mermaid-source";
 import {
@@ -284,7 +284,7 @@ export function MermaidPreview() {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [parseError, setParseError] = useState<string | null>(null);
-  const malformedAnnotations = useMemo(() => parseAnnotations(code).malformed, [code]);
+  const { annotations, malformed: malformedAnnotations } = useMemo(() => parseAnnotations(code), [code]);
   const generationRef = useRef(0);
   const mountedEdges = useRef<PreviewEdge[] | null>(null);
 
@@ -348,12 +348,15 @@ export function MermaidPreview() {
   // Mermaid render effect
   useEffect(() => {
     const generation = ++generationRef.current;
-    const styles = stylesFromCodeAndSidecar(code, styleOverridesJson);
-    const needsEdges = Object.keys(styles.edges ?? {}).length > 0;
+    const needsEdges = !!styleOverridesJson || annotations.some(ann => ann.kind === "edge" && ann.style);
+    function applyStyles(svg: SVGSVGElement, edges: PreviewEdge[] | null) {
+      const topology = edges ?? [];
+      applyStylesToSvg(svg, stylesFromCodeAndSidecar(code, styleOverridesJson, topology), topology);
+    }
     const mounted = containerRef.current;
     const svg = mounted?.querySelector("svg");
     if (svg && mounted?.dataset.exportPreview === code && (mountedEdges.current || !needsEdges)) {
-      applyStylesToSvg(svg, styles, mountedEdges.current ?? []);
+      applyStyles(svg, mountedEdges.current);
       setParseError(null);
       setError(null);
       return;
@@ -401,7 +404,7 @@ export function MermaidPreview() {
           const svgEl = containerRef.current.querySelector("svg");
           if (svgEl) {
             mountedEdges.current = edges;
-            applyStylesToSvg(svgEl, styles, edges ?? []);
+            applyStyles(svgEl, edges);
             containerRef.current.dataset.exportPreview = code;
           }
 
@@ -418,7 +421,7 @@ export function MermaidPreview() {
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [code, styleOverridesJson, setError]);
+  }, [code, styleOverridesJson, annotations, setError]);
 
   // Zoom helpers
   const clampZoom = useCallback((z: number) => {
@@ -679,7 +682,8 @@ export function MermaidPreview() {
  */
 export function stylesFromCodeAndSidecar(
   code: string,
-  styleOverridesJson: string | null
+  styleOverridesJson: string | null,
+  edges: readonly PreviewEdge[] = []
 ): DiagramStyles {
   const result: DiagramStyles = {};
   if (styleOverridesJson) {
@@ -694,7 +698,7 @@ export function stylesFromCodeAndSidecar(
     }
   }
 
-  const codeStyles = stylesFromCode(code);
+  const codeStyles = stylesFromCode(code, edges.map(edge => edgeAnnotationKey(edge.start, edge.end)));
   return {
     globalNode: { ...result.globalNode, ...codeStyles.globalNode },
     globalEdge: { ...result.globalEdge, ...codeStyles.globalEdge },
