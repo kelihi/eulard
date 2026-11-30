@@ -73,6 +73,8 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
   if (existingStyle) existingStyle.remove();
 
   const rules: string[] = [];
+  const paths = Array.from(svgEl.querySelectorAll<SVGPathElement>(".edgePath path, path.flowchart-link"));
+  const localWidths = new Map<SVGPathElement, number>();
   const gNode = styles.globalNode;
   const gEdge = styles.globalEdge;
 
@@ -110,7 +112,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
 
     // Mermaid emits native linkStyle properties inline on the exact edge.
     // Apply each default independently so a native width can inherit color.
-    for (const path of svgEl.querySelectorAll<SVGPathElement>(".edgePath path, .flowchart-link")) {
+    for (const path of paths) {
       path.toggleAttribute("data-default-stroke", !path.style.getPropertyValue("stroke"));
       path.toggleAttribute("data-default-width", !path.style.getPropertyValue("stroke-width"));
     }
@@ -187,8 +189,10 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
 
       if (es.lineColor)
         pathRules.push(`stroke: ${sanitizeCssValue(es.lineColor)} !important`);
-      if (es.lineThickness != null)
+      if (es.lineThickness != null) {
+        localWidths.set(matches[0], es.lineThickness);
         pathRules.push(`stroke-width: ${sanitizeCssValue(String(es.lineThickness))}px !important`);
+      }
       if (pathRules.length > 0) {
         rules.push(
           `path[id="${id}"] { ${pathRules.join("; ")} }`
@@ -207,6 +211,19 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
         );
       }
     }
+  }
+
+  // Mermaid arrowheads can use user-space units: a zero-width stroke can still
+  // paint its markers. Follow the same width cascade without editing shared defs.
+  for (const path of paths) {
+    const native = path.style.getPropertyValue("stroke-width");
+    const local = localWidths.get(path);
+    const width = local != null && !path.style.getPropertyPriority("stroke-width")
+      ? local : native || gEdge?.lineThickness;
+    path.toggleAttribute("data-eulard-no-markers", width != null && parseFloat(String(width)) === 0);
+  }
+  if (svgEl.querySelector("[data-eulard-no-markers]")) {
+    rules.push("[data-eulard-no-markers] { marker-start: none !important; marker-mid: none !important; marker-end: none !important }");
   }
 
   if (rules.length === 0) return;
@@ -354,19 +371,7 @@ export function MermaidPreview() {
     if (!svgEl) return;
 
     const styles = stylesFromCodeAndSidecar(code, styleOverridesJson);
-    const hasAnyStyles =
-      !!styles.globalNode ||
-      !!styles.globalEdge ||
-      (!!styles.nodes && Object.keys(styles.nodes).length > 0) ||
-      (!!styles.edges && Object.keys(styles.edges).length > 0);
-
-    if (hasAnyStyles) {
-      applyStylesToSvg(svgEl, styles);
-    } else {
-      // Nothing to apply — strip any previously injected style element
-      const existingStyle = svgEl.querySelector("style[data-eulard-styles]");
-      if (existingStyle) existingStyle.remove();
-    }
+    applyStylesToSvg(svgEl, styles);
   }, [code, styleOverridesJson]);
 
   // Zoom helpers

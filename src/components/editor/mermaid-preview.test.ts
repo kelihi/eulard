@@ -62,3 +62,35 @@ describe("stylesFromCodeAndSidecar", () => {
     });
   });
 });
+
+it("suppresses only the markers of links whose winning width is zero, including in the standalone export", async () => {
+  const root = document.createElement("div");
+  root.dataset.exportPreview = "source";
+  root.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg"><defs><marker id="shared"><path /></marker></defs>
+    <path class="flowchart-link" id="L_A_B_0" marker-start="url(#shared)" marker-end="url(#shared)" />
+    <path class="flowchart-link" id="L_B_C_0" marker-end="url(#shared)" style="stroke-width:4px" />
+    <path class="flowchart-link" id="L_C_D_0" marker-end="url(#shared)" style="stroke-width:0px" />
+    <path class="flowchart-link" id="L_D_E_0" marker-end="url(#shared)" style="stroke-width:4px !important" /></svg>`;
+  document.body.append(root);
+  const svg = root.querySelector("svg")!;
+  const hidden = (el: Element) => Array.from(el.querySelectorAll("[data-eulard-no-markers]"), p => p.id);
+  try {
+    applyStylesToSvg(svg, { globalEdge: { lineThickness: 0 } });
+    expect(hidden(svg)).toEqual(["L_A_B_0", "L_C_D_0"]);
+    applyStylesToSvg(svg, { globalEdge: { lineThickness: 0 }, edges: {
+      "A->B": { lineThickness: 3 }, "B->C": { lineThickness: 0 }, "D->E": { lineThickness: 0 },
+    } });
+    expect(hidden(svg)).toEqual(["L_B_C_0", "L_C_D_0"]);
+    // jsdom does not expose SVGAnimatedRect.
+    Object.defineProperty(svg, "viewBox", { value: { baseVal: { width: 120, height: 60 } } });
+    const { exportAsSvg } = await import("@/lib/export");
+    const exported = new DOMParser().parseFromString(await exportAsSvg("source"), "image/svg+xml").documentElement;
+    expect(hidden(exported)).toEqual(hidden(svg));
+    expect(exported.querySelector("style")?.textContent).toMatch(/marker-start: none.*marker-end: none/);
+    applyStylesToSvg(svg, {});
+    expect(hidden(svg)).toEqual(["L_C_D_0"]);
+    expect(svg.querySelector("#L_B_C_0")?.getAttribute("marker-end")).toBe("url(#shared)");
+  } finally {
+    root.remove();
+  }
+});
