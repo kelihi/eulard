@@ -73,6 +73,35 @@ it("leaves non-flowchart diagrams alone when given flowchart edge annotations", 
   expect(parsed && await previewEdgeTopology(mermaid, source, parsed.diagramType)).toEqual([]);
 });
 
+it("expands the exported viewBox around styled native labels and restores it on reset", async () => {
+  const root = document.createElement("div");
+  root.dataset.exportPreview = "source";
+  root.innerHTML = '<svg viewBox="-10 -10 100 80"><g class="edgeLabel"><text>wide label</text></g></svg>';
+  document.body.append(root);
+  const svg = root.querySelector("svg")!;
+  Object.defineProperty(svg, "getBBox", { value: () => ({ x: -35, y: -15, width: 180, height: 60 }) });
+  Object.defineProperty(svg, "viewBox", { get() {
+    const [x, y, width, height] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+    return { baseVal: { x, y, width, height } };
+  } });
+  try {
+    applyStylesToSvg(svg, { globalEdge: { fontSize: 40 } });
+    const box = svg.viewBox.baseVal;
+    expect(box.x).toBeLessThanOrEqual(-35);
+    expect(box.y).toBeLessThanOrEqual(-15);
+    expect(box.x + box.width).toBeGreaterThanOrEqual(145);
+    expect(box.y + box.height).toBeGreaterThanOrEqual(70);
+    const { exportAsSvg } = await import("@/lib/export");
+    const clone = new DOMParser().parseFromString(await exportAsSvg("source"), "image/svg+xml").documentElement;
+    expect(clone.getAttribute("viewBox")).toBe(svg.getAttribute("viewBox"));
+    expect(clone.getAttribute("width")).toBe(String(Math.ceil(box.width)));
+    applyStylesToSvg(svg, {});
+    expect(svg.getAttribute("viewBox")).toBe("-10 -10 100 80");
+  } finally {
+    root.remove();
+  }
+});
+
 it("targets only missing native properties with preview defaults", () => {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.innerHTML = `<path id="L_A_B_0" class="flowchart-link" />

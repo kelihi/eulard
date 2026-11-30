@@ -23,6 +23,7 @@ import {
 
 let mermaidInstance: typeof import("mermaid") | null = null;
 let renderCounter = 0;
+const originalViewBoxes = new WeakMap<SVGSVGElement, string>();
 
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 5;
@@ -117,6 +118,11 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
   // Remove any previously injected style element
   const existingStyle = svgEl.querySelector("style[data-eulard-styles]");
   if (existingStyle) existingStyle.remove();
+  const originalBox = originalViewBoxes.get(svgEl);
+  if (originalBox !== undefined) {
+    svgEl.setAttribute("viewBox", originalBox);
+    originalViewBoxes.delete(svgEl);
+  }
 
   const rules: string[] = [];
   const paths = Array.from(svgEl.querySelectorAll<SVGPathElement>(".edgePath path, path.flowchart-link"));
@@ -275,6 +281,26 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
   styleEl.setAttribute("data-eulard-styles", "true");
   styleEl.textContent = rules.join("\n");
   svgEl.prepend(styleEl);
+
+  // Mermaid sizes the viewport before Eulard applies the requested typeface.
+  // Root-local geometry includes the transforms of all nested edge labels.
+  const labelMetricsChanged = gEdge?.fontFamily || gEdge?.fontSize ||
+    Object.values(styles.edges ?? {}).some(style => style.fontFamily || style.fontSize);
+  if (labelMetricsChanged && svgEl.isConnected && svgEl.ownerDocument.defaultView && svgEl.querySelector(".edgeLabel text")) {
+    const original = svgEl.getAttribute("viewBox");
+    if (!original) return;
+    const box = svgEl.viewBox.baseVal;
+    const content = svgEl.getBBox();
+    if (!content.width || !content.height) return;
+    const left = Math.min(box.x, content.x);
+    const top = Math.min(box.y, content.y);
+    const right = Math.max(box.x + box.width, content.x + content.width);
+    const bottom = Math.max(box.y + box.height, content.y + content.height);
+    if (left !== box.x || top !== box.y || right !== box.x + box.width || bottom !== box.y + box.height) {
+      originalViewBoxes.set(svgEl, original);
+      svgEl.setAttribute("viewBox", `${left} ${top} ${right - left} ${bottom - top}`);
+    }
+  }
 }
 
 export function MermaidPreview() {
