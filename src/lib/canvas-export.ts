@@ -37,8 +37,9 @@ export function canvasSvg(root: HTMLElement): SVGSVGElement {
     const css = getComputedStyle(element);
     const radius = css.borderTopLeftRadius;
     const percent = radius.endsWith("%");
-    const rx = percent ? box.width * parseFloat(radius) / 100 : parseFloat(radius);
-    const ry = percent ? box.height * parseFloat(radius) / 100 : parseFloat(radius);
+    const pxRadius = Math.min(parseFloat(radius), box.width / 2, box.height / 2);
+    const rx = percent ? box.width * parseFloat(radius) / 100 : pxRadius;
+    const ry = percent ? box.height * parseFloat(radius) / 100 : pxRadius;
     const border = parseFloat(css.borderTopWidth);
     const attrs = { fill: css.backgroundColor, stroke: css.borderTopColor };
     const draw = (inset: number, stroke: number) => svg.append(svgElement("rect", {
@@ -78,7 +79,7 @@ export function canvasSvg(root: HTMLElement): SVGSVGElement {
       const line = svgElement("text", {
         x: box.x + box.width / 2, y: box.y + box.height / 2,
         "text-anchor": "middle", "dominant-baseline": "central",
-        "font-family": css.fontFamily, "font-size": css.fontSize,
+        "font-family": css.fontFamily + ", sans-serif", "font-size": css.fontSize,
         "font-style": css.fontStyle, "font-weight": css.fontWeight, fill: css.color,
       });
       line.textContent = text.substringData(start, low - start);
@@ -100,6 +101,9 @@ export function canvasSvg(root: HTMLElement): SVGSVGElement {
   for (const node of viewport.querySelectorAll<HTMLElement>(".react-flow__node")) {
     const name = node.querySelector<HTMLElement>("[data-export-node-label]");
     if (!name?.parentElement) throw new Error("Finish editing the node label before exporting.");
+    // React Flow paints the outer wrapper as well as the inner custom shape.
+    // Its bounds are also where the edge handles meet the node.
+    roundedBox(node);
     const polygon = node.querySelector("polygon");
     if (polygon?.ownerSVGElement) {
       const shape = polygon.ownerSVGElement;
