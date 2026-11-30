@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { stylesFromCodeAndSidecar } from "./mermaid-preview";
+import { applyStylesToSvg, stylesFromCodeAndSidecar } from "./mermaid-preview";
+
+it("targets only missing native properties with preview defaults", () => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.innerHTML = `<path id="L_A_B_0" class="flowchart-link" />
+    <path id="L_A_B_2" class="flowchart-link" style="stroke:purple;stroke-width:5px" />
+    <path class="flowchart-link" style="stroke-width:4px" />
+    <marker><path stroke="purple" fill="purple"/></marker>`;
+  applyStylesToSvg(svg, { globalEdge: { lineColor: "red", lineThickness: 2 } });
+  const rules = svg.querySelector("style")!.textContent!;
+  const matching = (property: string) => {
+    const selector = rules.split("\n").find((line) => line.startsWith("[") && line.includes(`{ ${property}: `))!.split("{")[0];
+    return Array.from(svg.querySelectorAll(selector), (path) => path.id);
+  };
+  expect(matching("stroke")).toEqual(["L_A_B_0", ""]);
+  expect(matching("stroke-width")).toEqual(["L_A_B_0"]);
+  expect(svg.querySelector("marker path")!.matches("marker path:not([stroke])")).toBe(false);
+});
 
 describe("stylesFromCodeAndSidecar", () => {
   it("keeps code annotations authoritative over legacy sidecar styles", () => {

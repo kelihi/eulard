@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { Node, Edge } from "@xyflow/react";
 import { MarkerType } from "@xyflow/react";
+import { nativeLinkStyles } from "./native-link-styles";
 import type { FlowchartGraph, NodeStyleOverride, EdgeStyleOverride } from "@/types/graph";
 
 /**
@@ -34,6 +35,7 @@ export interface FlowEdgeData {
   edgeLabel: string;
   edgeId: string;
   mermaidEdgeType: string;
+  lane?: { index: number; labelSpacing: number; nodeHalfWidth: number };
   onRenameEdge?: (edgeId: string, newLabel: string) => void;
   [key: string]: unknown;
 }
@@ -53,7 +55,7 @@ function edgeStyleToCss(style?: EdgeStyleOverride): CSSProperties {
   if (!style) return {};
   const css: CSSProperties = {};
   if (style.lineColor) css.stroke = style.lineColor;
-  if (style.lineThickness) css.strokeWidth = style.lineThickness;
+  if (style.lineThickness !== undefined) css.strokeWidth = style.lineThickness;
   if (style.fontFamily) css.fontFamily = style.fontFamily;
   if (style.fontSize) css.fontSize = `${style.fontSize}px`;
   if (style.fontColor) css.color = style.fontColor;
@@ -112,25 +114,43 @@ export function graphToReactFlow(
     };
   });
 
-  const edges: Edge[] = graph.edges.map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    type: "custom",
-    // React Flow's marker accepts null to inherit its themed edge stroke.
-    markerEnd: { type: MarkerType.ArrowClosed, color: e.style?.lineColor ?? graph.globalEdgeStyle?.lineColor ?? null },
-    animated: e.type === "dotted",
-    style: {
-      ...(e.type === "thick" ? { strokeWidth: 3 } : {}),
-      ...edgeStyleToCss(graph.globalEdgeStyle),
-      ...edgeStyleToCss(e.style),
-    },
-    data: {
-      edgeLabel: e.label ?? "",
-      edgeId: e.id,
-      mermaidEdgeType: e.type,
-    } satisfies FlowEdgeData,
-  }));
+  const native = nativeLinkStyles(graph);
+  const widths = new Map(nodes.map((node) => [node.id, node.width!]));
+  const pairs = new Map<string, { count: number; next: number; labelSpacing: number }>();
+  for (const edge of graph.edges) {
+    const key = `${edge.source}->${edge.target}`;
+    const pair = pairs.get(key) ?? { count: 0, next: 0, labelSpacing: 68 };
+    pair.count++;
+    const fontSize = edge.style?.fontSize ?? graph.globalEdgeStyle?.fontSize ?? 11;
+    pair.labelSpacing = Math.max(pair.labelSpacing, (edge.label?.length ?? 0) * fontSize + 32);
+    pairs.set(key, pair);
+  }
+  const edges: Edge[] = graph.edges.map((e) => {
+    const style = { ...graph.globalEdgeStyle, ...native.get(e.id), ...e.style };
+    const pair = pairs.get(`${e.source}->${e.target}`)!;
+    return {
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      type: "custom",
+      markerEnd: { type: MarkerType.ArrowClosed, color: style.lineColor ?? null },
+      animated: e.type === "dotted",
+      style: {
+        ...(e.type === "thick" ? { strokeWidth: 3 } : {}),
+        ...edgeStyleToCss(style),
+      },
+      data: {
+        edgeLabel: e.label ?? "",
+        edgeId: e.id,
+        mermaidEdgeType: e.type,
+        lane: pair.count > 1 ? {
+          index: pair.next++ - (pair.count - 1) / 2,
+          labelSpacing: pair.labelSpacing,
+          nodeHalfWidth: Math.max(widths.get(e.source) ?? 0, widths.get(e.target) ?? 0) / 2,
+        } : undefined,
+      } satisfies FlowEdgeData,
+    };
+  });
 
   return { nodes: nestInSubgraphs(nodes, graph.subgraphs), edges };
 }

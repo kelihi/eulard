@@ -5,6 +5,7 @@ import { useDiagramStore } from "@/stores/diagram-store";
 import { getMermaidInitConfig } from "@/lib/mermaid-theme";
 import type { DiagramStyles } from "@/types/graph";
 import { parseAnnotations, stylesFromCode } from "@/lib/parser/annotations";
+import { isLineColor } from "@/lib/parser/native-link-styles";
 import {
   ZoomIn,
   ZoomOut,
@@ -65,7 +66,7 @@ function sanitizeCssSelector(value: string): string {
 }
 
 /** Build CSS rules from diagram styles and inject into SVG */
-function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
+export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
   // Remove any previously injected style element
   const existingStyle = svgEl.querySelector("style[data-eulard-styles]");
   if (existingStyle) existingStyle.remove();
@@ -104,23 +105,24 @@ function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
 
   // Global edge styles
   if (gEdge) {
-    const edgePathRules: string[] = [];
     const edgeLabelRules: string[] = [];
 
-    if (gEdge.lineColor)
-      edgePathRules.push(`stroke: ${sanitizeCssValue(gEdge.lineColor)} !important`);
-    if (gEdge.lineThickness)
-      edgePathRules.push(`stroke-width: ${sanitizeCssValue(String(gEdge.lineThickness))}px !important`);
-    if (edgePathRules.length > 0) {
+    // Mermaid emits native linkStyle properties inline on the exact edge.
+    // Apply each default independently so a native width can inherit color.
+    for (const path of svgEl.querySelectorAll<SVGPathElement>(".edgePath path, .flowchart-link")) {
+      path.toggleAttribute("data-default-stroke", !path.style.getPropertyValue("stroke"));
+      path.toggleAttribute("data-default-width", !path.style.getPropertyValue("stroke-width"));
+    }
+    if (gEdge.lineColor && isLineColor(gEdge.lineColor)) {
+      const color = gEdge.lineColor;
       rules.push(
-        `.edgePath path, .flowchart-link { ${edgePathRules.join("; ")} }`
+        `[data-default-stroke] { stroke: ${color} !important }`,
+        `marker path:not([fill]), .arrowheadPath:not([fill]) { fill: ${color} !important }`,
+        `marker path:not([stroke]), .arrowheadPath:not([stroke]) { stroke: ${color} !important }`
       );
-      // Also style arrowheads to match
-      if (gEdge.lineColor) {
-        rules.push(
-          `marker path, .arrowheadPath { fill: ${sanitizeCssValue(gEdge.lineColor)} !important; stroke: ${sanitizeCssValue(gEdge.lineColor)} !important }`
-        );
-      }
+    }
+    if (gEdge.lineThickness) {
+      rules.push(`[data-default-width] { stroke-width: ${sanitizeCssValue(String(gEdge.lineThickness))}px !important }`);
     }
 
     if (gEdge.fontFamily)
