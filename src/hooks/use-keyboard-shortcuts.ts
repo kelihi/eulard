@@ -151,7 +151,7 @@ export function useKeyboardShortcuts({ onToggleSidebar, onToggleCode, onToggleCh
         return;
       }
 
-      if (mod && e.key === "z" && e.shiftKey) {
+      if (mod && e.key.toLowerCase() === "z" && e.shiftKey) {
         e.preventDefault();
         redo();
         return;

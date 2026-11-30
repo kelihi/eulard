@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { useDiagramStore } from "@/stores/diagram-store";
+import { hasUnsavedDrafts, useDiagramStore } from "@/stores/diagram-store";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { EditorLayout } from "@/components/editor/editor-layout";
@@ -72,10 +72,13 @@ export default function EditorPage() {
   });
 
   useEffect(() => {
+    let active = true;
     setLoading(true);
+    setError(null);
     loadDiagram(id)
-      .then(() => setLoading(false))
+      .then(() => { if (active) setLoading(false); })
       .catch((err) => {
+        if (!active) return;
         // If the session is expired/invalid, redirect to login
         if (err?.message?.includes("401")) {
           window.location.href = "/login";
@@ -87,28 +90,19 @@ export default function EditorPage() {
 
     // Flush any pending save when navigating away from the editor
     return () => {
-      useDiagramStore.getState().flushSave();
+      active = false;
+      const store = useDiagramStore.getState();
+      if (store.diagram?.id === id) void store.flushSave();
     };
   }, [id, loadDiagram, router]);
 
   // Save before full page unload (refresh, close tab, external navigation)
   useEffect(() => {
-    const handleBeforeUnload = () => {
-      const { diagram, isDirty } = useDiagramStore.getState();
-      if (!diagram || !isDirty) return;
-
-      // Use fetch with keepalive for reliable save on page unload
-      // (sendBeacon only supports POST, but the API uses PUT)
-      fetch(`/api/diagrams/${diagram.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: diagram.title,
-          code: diagram.code,
-          positions: diagram.positions,
-        }),
-        keepalive: true,
-      }).catch(() => {});
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!hasUnsavedDrafts()) return;
+      event.preventDefault();
+      event.returnValue = true;
+      void useDiagramStore.getState().saveDiagram(true);
     };
 
     window.addEventListener("beforeunload", handleBeforeUnload);

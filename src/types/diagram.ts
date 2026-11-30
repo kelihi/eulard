@@ -1,5 +1,6 @@
 export interface DiagramState {
   id: string;
+  revision?: string;
   title: string;
   code: string;
   positions: string | null;

@@ -7,6 +7,7 @@ import { Save, MessageSquare, Settings, Share2, LogOut, Shield, User, PanelLeftC
 import { Toolbar } from "@/components/editor/toolbar";
 import { SettingsModal } from "./settings-modal";
 import { ShareModal } from "@/components/editor/share-modal";
+import { downloadMermaidCode } from "@/lib/export";
 
 interface HeaderProps {
   onToggleChat: () => void;
@@ -21,6 +22,7 @@ export function Header({ onToggleChat, chatOpen, onToggleSidebar, sidebarOpen, o
   const { data: session } = useSession();
   const title = useDiagramStore((s) => s.diagram?.title ?? "");
   const isDirty = useDiagramStore((s) => s.isDirty);
+  const saveError = useDiagramStore((s) => s.saveError);
   const syncState = useDiagramStore((s) => s.syncState);
   const setTitle = useDiagramStore((s) => s.setTitle);
   const saveDiagram = useDiagramStore((s) => s.saveDiagram);
@@ -78,6 +80,7 @@ export function Header({ onToggleChat, chatOpen, onToggleSidebar, sidebarOpen, o
           <input
             ref={inputRef}
             value={title}
+            maxLength={200}
             onChange={(e) => setTitle(e.target.value)}
             onBlur={() => setIsEditing(false)}
             onKeyDown={(e) => {
@@ -100,7 +103,7 @@ export function Header({ onToggleChat, chatOpen, onToggleSidebar, sidebarOpen, o
           {syncState === "ai-streaming" && (
             <span className="text-[var(--primary)]">AI writing...</span>
           )}
-          {isDirty && syncState === "idle" && (
+          {isDirty && !saveError && syncState === "idle" && (
             <span className="text-amber-500">Unsaved</span>
           )}
           {!isDirty && syncState === "idle" && <span>Saved</span>}
@@ -197,6 +200,16 @@ export function Header({ onToggleChat, chatOpen, onToggleSidebar, sidebarOpen, o
           )}
         </div>
       </div>
+
+      {saveError && (
+        <div role="alert" className="flex items-center gap-3 border-b border-amber-300 px-4 py-2 text-sm">
+          <span>{saveError}</span>
+          <button className="underline" onClick={() => {
+            const draft = useDiagramStore.getState().diagram;
+            if (draft) downloadMermaidCode(draft.code, draft.title || "Unsaved diagram");
+          }}>Download draft</button>
+        </div>
+      )}
 
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       {diagramId && (

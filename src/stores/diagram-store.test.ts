@@ -1,0 +1,82 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DiagramState } from "@/types/diagram";
+import { useDiagramStore } from "./diagram-store";
+
+function diagram(id: string, code = "flowchart LR\n    A --> B"): DiagramState {
+  return {
+    id, code, title: id, revision: "r1", permission: "owner",
+    positions: null, styleOverrides: null, folderId: null, createdAt: "", updatedAt: "",
+  };
+}
+
+const store = useDiagramStore.getState;
+const fetchMock = vi.fn<typeof fetch>();
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", fetchMock);
+  fetchMock.mockReset();
+  useDiagramStore.setState(useDiagramStore.getInitialState(), true);
+});
+
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("editor saves", () => {
+  it("keeps edits made during a slow save and writes them using the returned revision", async () => {
+    const first = diagram("slow");
+    let finish!: (response: Response) => void;
+    fetchMock.mockResolvedValueOnce(Response.json(first))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(Response.json({ ...first, revision: "r3" }))
+      .mockResolvedValueOnce(Response.json([]));
+    await store().loadDiagram(first.id);
+    store().setTitle("First edit");
+    const saving = store().saveDiagram();
+    store().setCode("flowchart LR\nB --> C");
+    finish(Response.json({ ...first, revision: "r2" }));
+    await saving;
+
+    const writes = fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(writes.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { title: "First edit", code: first.code, baseRevision: "r1" },
+      { title: "First edit", code: "flowchart LR\nB --> C", baseRevision: "r2" },
+    ]);
+    expect(store().isDirty).toBe(false);
+    expect(store().diagram?.revision).toBe("r3");
+  });
+
+  it("retains a conflicted draft when switching between two diagrams", async () => {
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === "PUT") return new Response(null, { status: 409 });
+      return Response.json(diagram(String(url).split("/").at(-1)!));
+    });
+    await store().loadDiagram("a");
+    store().setCode("my draft");
+    await store().saveDiagram();
+    expect(store().isDirty).toBe(true);
+    expect(store().saveError).toContain("Changed elsewhere");
+
+    await store().loadDiagram("b");
+    await vi.advanceTimersByTimeAsync(1500);
+    store().undo();
+    expect(store().diagram).toEqual(diagram("b"));
+    await store().loadDiagram("a");
+    expect(store().diagram?.code).toBe("my draft");
+    expect(store().isDirty).toBe(true);
+    expect(store().saveError).toContain("Changed elsewhere");
+  });
+
+  it("does not autosave on opening a diagram with legacy positions", async () => {
+    const data = { ...diagram("legacy"), positions: JSON.stringify({ A: { x: 10, y: 20 } }) };
+    fetchMock.mockResolvedValueOnce(Response.json(data));
+    await store().loadDiagram(data.id);
+    expect(store().diagram?.code).toContain("pos=10,20");
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(store().isDirty).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
