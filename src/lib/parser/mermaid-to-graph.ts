@@ -133,16 +133,21 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
   }
 
   if (subgraphStack.length) return null;
-  applyAnnotations(nodes, edges, objectAnnotations.map(({ ann }) => ann));
+  // An endpoint annotation identifies a connection only when that pair is unique.
+  const uniqueEdges = new Map<string, GraphEdge | undefined>();
+  for (const edge of edges) {
+    const key = `${edge.source}->${edge.target}`;
+    uniqueEdges.set(key, uniqueEdges.has(key) ? undefined : edge);
+  }
+  applyAnnotations(nodes, uniqueEdges, objectAnnotations.map(({ ann }) => ann));
   // Keep metadata outside the graph model, including future annotation fields.
-  const edgeKeys = new Set(edges.map((edge) => `${edge.source}->${edge.target}`));
   for (const { raw, ann } of objectAnnotations) {
     if (ann.kind === "node" && nodes.has(ann.id)) {
       const shape = ann.shape && !isMermaidNodeType(ann.shape) ? ann.shape : undefined;
       if (shape || ann.extra) passthrough.push("    " + serializeAnnotation({
         kind: "node", id: ann.id, shape, extra: ann.extra,
       }));
-    } else if (ann.kind === "edge" && edgeKeys.has(`${ann.source}->${ann.target}`)) {
+    } else if (ann.kind === "edge" && uniqueEdges.get(`${ann.source}->${ann.target}`)) {
       if (ann.extra) passthrough.push("    " + serializeAnnotation({
         kind: "edge", source: ann.source, target: ann.target, extra: ann.extra,
       }));
@@ -173,7 +178,7 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
 
 function applyAnnotations(
   nodes: Map<string, GraphNode>,
-  edges: GraphEdge[],
+  uniqueEdges: Map<string, GraphEdge | undefined>,
   annotations: ReturnType<typeof parseAnnotations>["annotations"]
 ) {
   for (const ann of annotations) {
@@ -188,9 +193,7 @@ function applyAnnotations(
       if (ann.style) node.style = { ...node.style, ...ann.style };
       if (ann.shape && isMermaidNodeType(ann.shape)) node.type = ann.shape;
     } else if (ann.kind === "edge") {
-      const edge = edges.find(
-        (e) => e.source === ann.source && e.target === ann.target
-      );
+      const edge = uniqueEdges.get(`${ann.source}->${ann.target}`);
       if (!edge) continue;
       if (ann.style) edge.style = { ...edge.style, ...ann.style };
     }
