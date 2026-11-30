@@ -80,6 +80,14 @@ describe("editor saves", () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(store().isDirty).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    store().setTitle("Edited legacy diagram");
+    fetchMock.mockResolvedValueOnce(Response.json({ ...data, positions: null, revision: "r2" }))
+      .mockResolvedValueOnce(Response.json([]));
+    await store().saveDiagram();
+    const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(body).toMatchObject({ baseRevision: "r1", positions: null });
+    expect(body.code).toContain("pos=10,20");
+    expect(body).not.toHaveProperty("styleOverrides");
   });
 
   it("recovers unpublished text only for the account that wrote it", async () => {
