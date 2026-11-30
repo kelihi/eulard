@@ -344,6 +344,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
 
   loadDiagram: async (id: string, discardDraft = false) => {
     const load = ++latestLoad;
+    const confirmed = discardDraft ? get().diagram : null;
     if (discardDraft && get().diagram?.id === id) {
       if (saveTimeout) clearTimeout(saveTimeout);
       await pendingSave;
@@ -352,6 +353,9 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     if (!res.ok) throw new Error(`Failed to load diagram (${res.status})`);
     const data = (await res.json()) as DiagramState;
     if (load !== latestLoad) return;
+    if (confirmed && (get().diagram?.code !== confirmed.code || get().diagram?.title !== confirmed.title)) {
+      return; // The confirmation applies only to the draft the user saw.
+    }
     if (!discardDraft) {
       if (get().diagram?.id === id && get().isDirty) return;
       await get().flushSave();
