@@ -3,7 +3,6 @@ import { z } from "zod";
 import { authenticateRequest } from "@/lib/auth";
 import {
   getFolder,
-  getUserById,
   listFolderShares,
   shareFolder,
   removeFolderShare,
@@ -190,14 +189,16 @@ export async function PUT(
       return NextResponse.json({ error: "You are already the owner" }, { status: 400 });
     }
 
-    const newOwner = await getUserById(parsed.data.newOwnerId);
-    if (!newOwner) {
+    const outcome = await transferFolderOwnership(folderId, user.id, parsed.data.newOwnerId);
+    if (outcome === "recipient-missing") {
       log.done(400, "new owner not found", { userId: user.id });
       return NextResponse.json({ error: "Target user not found" }, { status: 400 });
     }
 
-    const transferred = await transferFolderOwnership(folderId, user.id, parsed.data.newOwnerId);
-    if (!transferred) return NextResponse.json({ error: "Folder not found or not owner" }, { status: 404 });
+    if (outcome === "recipient-pending") {
+      return NextResponse.json({ error: "The recipient must activate their account before taking ownership." }, { status: 409 });
+    }
+    if (outcome === "not-owner") return NextResponse.json({ error: "Folder not found or not owner" }, { status: 404 });
     log.done(200, `transferred folder ownership to ${parsed.data.newOwnerId}`, { userId: user.id });
     return NextResponse.json({ ok: true });
   } catch (err) {
