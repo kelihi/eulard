@@ -1,0 +1,7 @@
+.gcloudignore
+.git
+.gitignore
+#!include:.gitignore
+gha-creds-*.json
+e2e/.auth/
+data/

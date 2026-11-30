@@ -8,3 +8,6 @@ terraform/
 .vscode/
 *.md
 .DS_Store
+gha-creds-*.json
+e2e/.auth/
+data/
