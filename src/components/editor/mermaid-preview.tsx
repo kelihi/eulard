@@ -6,6 +6,7 @@ import { getMermaidInitConfig } from "@/lib/mermaid-theme";
 import type { DiagramStyles } from "@/types/graph";
 import { parseAnnotations, stylesFromCode } from "@/lib/parser/annotations";
 import { isLineColor } from "@/lib/parser/native-link-styles";
+import { parseMermaidSource } from "@/lib/parser/parse-mermaid-source";
 import {
   ZoomIn,
   ZoomOut,
@@ -291,12 +292,12 @@ export function MermaidPreview() {
 
       try {
         const mermaid = await getMermaid();
-        await mermaid.parse(code);
+        const renderCode = await parseMermaidSource(mermaid, code);
 
         if (generation !== generationRef.current) return;
 
         const id = `mermaid-${++renderCounter}`;
-        const { svg } = await mermaid.render(id, code);
+        const { svg } = await mermaid.render(id, renderCode);
 
         if (generation !== generationRef.current) return;
 
