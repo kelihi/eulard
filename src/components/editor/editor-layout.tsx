@@ -126,7 +126,13 @@ export function EditorLayout({ codeHidden = false }: EditorLayoutProps) {
       {/* Panes */}
       <div className="flex flex-1 overflow-hidden">
         {/* Main editor area */}
-        <div className="flex flex-1 overflow-hidden min-w-0">
+        <div className="relative flex flex-1 overflow-hidden min-w-0">
+          {fullscreenPane === "code" && !codeHidden && (
+            // Keep a measured preview for source-only image exports.
+            <div inert aria-hidden="true" className="invisible absolute inset-0">
+              <MermaidPreview />
+            </div>
+          )}
           {viewMode === "split" ? (
             <div ref={containerRef} className="flex flex-1 overflow-hidden">
               {!codeHidden && fullscreenPane !== "preview" && (
