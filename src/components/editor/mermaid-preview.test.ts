@@ -3,20 +3,24 @@ import { getMermaidInitConfig } from "@/lib/mermaid-theme";
 import { describe, expect, it } from "vitest";
 import { applyStylesToSvg, previewEdgeTopology, stylesFromCodeAndSidecar } from "./mermaid-preview";
 
-it("joins Mermaid's rendered path and label IDs to exact parsed endpoints and source ordinals", async () => {
+it.each([true, false])("joins Mermaid paths and labels to parsed edges with htmlLabels=%s", async (htmlLabels) => {
   // Supply only the SVG measurement missing in jsdom. Mermaid itself parses,
   // lays out and renders this graph, including all path and label identities.
   Object.defineProperty(SVGElement.prototype, "getBBox", {
     configurable: true, value: () => ({ x: 0, y: 0, width: 80, height: 20 }),
   });
+  Object.defineProperty(SVGElement.prototype, "getComputedTextLength", {
+    configurable: true, value() { return (this.textContent?.length ?? 0) * 8; },
+  });
   try {
     mermaid.initialize({ ...getMermaidInitConfig(), theme: "default" });
     const source = [
-      "flowchart LR", "A ~~~ B", "A named@-->|named edge| B", "A --> B",
+      "---", "config:", `  htmlLabels: ${htmlLabels}`, "---",
+      "flowchart LR", "A ~~~ B", "A named@-->|named edge| B", "A -->|another edge| B",
       "C --> D", "C --> D", "X_Y --> Z", "X --> Y_Z", "Only --> One",
       "One --> Tail_Node", "One --> 駅", "linkStyle 7 stroke-width:0px",
       "%%@ edge A->B color=ambiguous", "%%@ edge A->B#0 color=absent",
-      "%%@ edge A->B#1 color=orange fontColor=green", "%%@ edge A->B#2 color=teal",
+      "%%@ edge A->B#1 color=orange fontColor=green fontSize=18 font=Georgia", "%%@ edge A->B#2 color=teal",
       "%%@ edge C->D#1 color=purple", "%%@ edge X_Y->Z color=collision",
       "%%@ edge X->Y_Z#0 color=collision", "%%@ edge Only->One color=brown",
       "%%@ edge One_Tail->Node color=missing", "%%@ edge A->B#3 color=outside",
@@ -39,7 +43,15 @@ it("joins Mermaid's rendered path and label IDs to exact parsed endpoints and so
       .flatMap(rule => Array.from(svg.querySelectorAll(rule.split("{")[0]), el =>
         el.id || el.closest("[data-id]")?.getAttribute("data-id")));
     expect(styledIds("stroke: orange")).toEqual(["named"]);
-    expect(styledIds("color: green")).toContain("named");
+    const label = svg.querySelector('.edgeLabel [data-id="named"]')!;
+    expect(label.querySelector(htmlLabels ? "span" : "text tspan")).toBeTruthy();
+    const nextRender = svg.cloneNode(true) as SVGSVGElement;
+    nextRender.removeAttribute("data-eulard-style-scope");
+    for (const property of ["color: green", "font-size: 18px", "font-family: Georgia"]) {
+      expect([...new Set(styledIds(property))]).toEqual(["named"]);
+      const rule = rules.split("\n").find(rule => rule.includes(property))!;
+      expect(nextRender.querySelector(rule.split("{")[0])).toBeNull();
+    }
     expect(styledIds("stroke: teal")).toEqual(["L_A_B_3"]);
     expect(styledIds("stroke: purple")).toEqual(["L_C_D_2"]);
     expect(styledIds("stroke: brown")).toEqual(["L_Only_One_0"]);
@@ -55,6 +67,7 @@ it("joins Mermaid's rendered path and label IDs to exact parsed endpoints and so
     expect(svg.querySelector("style[data-eulard-styles]")!.textContent).not.toContain("brown");
   } finally {
     Reflect.deleteProperty(SVGElement.prototype, "getBBox");
+    Reflect.deleteProperty(SVGElement.prototype, "getComputedTextLength");
   }
 });
 
@@ -62,6 +75,35 @@ it("leaves non-flowchart diagrams alone when given flowchart edge annotations", 
   const source = "sequenceDiagram\nAlice->>Bob: hello";
   const parsed = await mermaid.parse(source);
   expect(parsed && await previewEdgeTopology(mermaid, source, parsed.diagramType)).toEqual([]);
+});
+
+it("expands the exported viewBox around styled native labels and restores it on reset", async () => {
+  const root = document.createElement("div");
+  root.dataset.exportPreview = "source";
+  root.innerHTML = '<svg viewBox="-10 -10 100 80"><g class="edgeLabel"><text>wide label</text></g></svg>';
+  document.body.append(root);
+  const svg = root.querySelector("svg")!;
+  Object.defineProperty(svg, "getBBox", { value: () => ({ x: -35, y: -15, width: 180, height: 60 }) });
+  Object.defineProperty(svg, "viewBox", { get() {
+    const [x, y, width, height] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+    return { baseVal: { x, y, width, height } };
+  } });
+  try {
+    applyStylesToSvg(svg, { globalEdge: { fontSize: 40 } });
+    const box = svg.viewBox.baseVal;
+    expect(box.x).toBeLessThanOrEqual(-35);
+    expect(box.y).toBeLessThanOrEqual(-15);
+    expect(box.x + box.width).toBeGreaterThanOrEqual(145);
+    expect(box.y + box.height).toBeGreaterThanOrEqual(70);
+    const { exportAsSvg } = await import("@/lib/export");
+    const clone = new DOMParser().parseFromString(await exportAsSvg("source"), "image/svg+xml").documentElement;
+    expect(clone.getAttribute("viewBox")).toBe(svg.getAttribute("viewBox"));
+    expect(clone.getAttribute("width")).toBe(String(Math.ceil(box.width)));
+    applyStylesToSvg(svg, {});
+    expect(svg.getAttribute("viewBox")).toBe("-10 -10 100 80");
+  } finally {
+    root.remove();
+  }
 });
 
 it("targets only missing native properties with preview defaults", () => {

@@ -2,6 +2,12 @@
 
 All notable changes to Eulard will be documented in this file.
 
+## v0.1.4 — 2026-11-30
+
+### Bug Fixes
+
+- style edge labels in Mermaid SVG text mode (c8c7161)
+
 ## v0.1.3 — 2026-11-30
 
 ### Bug Fixes

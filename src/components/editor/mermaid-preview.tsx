@@ -23,6 +23,8 @@ import {
 
 let mermaidInstance: typeof import("mermaid") | null = null;
 let renderCounter = 0;
+let styleScopeCounter = 0;
+const originalViewBoxes = new WeakMap<SVGSVGElement, string>();
 
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 5;
@@ -117,7 +119,19 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
   // Remove any previously injected style element
   const existingStyle = svgEl.querySelector("style[data-eulard-styles]");
   if (existingStyle) existingStyle.remove();
+  const originalBox = originalViewBoxes.get(svgEl);
+  if (originalBox !== undefined) {
+    svgEl.setAttribute("viewBox", originalBox);
+    originalViewBoxes.delete(svgEl);
+  }
 
+  // Preview and Mermaid's temporary measuring SVG share a document. Scope
+  // each selector independently so standalone SVG readers can use plain CSS.
+  const scope = String(++styleScopeCounter);
+  const scoped = (...selectors: string[]) =>
+    selectors.map(selector => `[data-eulard-style-scope="${scope}"] ${selector}`).join(", ");
+  const children = (parent: string, ...selectors: string[]) =>
+    scoped(...selectors.map(selector => `${parent} ${selector}`));
   const rules: string[] = [];
   const paths = Array.from(svgEl.querySelectorAll<SVGPathElement>(".edgePath path, path.flowchart-link"));
   const localWidths = new Map<SVGPathElement, number>();
@@ -135,7 +149,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       nodeRectRules.push(`stroke: ${sanitizeCssValue(gNode.borderColor)} !important`);
     if (nodeRectRules.length > 0) {
       rules.push(
-        `.node rect, .node polygon, .node circle, .node ellipse, .node path { ${nodeRectRules.join("; ")} }`
+        `${children(".node", "rect", "polygon", "circle", "ellipse", "path")} { ${nodeRectRules.join("; ")} }`
       );
     }
 
@@ -147,7 +161,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       nodeLabelRules.push(`color: ${sanitizeCssValue(gNode.fontColor)} !important; fill: ${sanitizeCssValue(gNode.fontColor)} !important`);
     if (nodeLabelRules.length > 0) {
       rules.push(
-        `.node .nodeLabel, .node .label { ${nodeLabelRules.join("; ")} }`
+        `${children(".node", ".nodeLabel", ".label")} { ${nodeLabelRules.join("; ")} }`
       );
     }
   }
@@ -165,13 +179,13 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
     const color = gEdge.lineColor?.trim();
     if (color && isLineColor(color)) {
       rules.push(
-        `[data-default-stroke] { stroke: ${color} !important }`,
-        `marker path:not([fill]), .arrowheadPath:not([fill]) { fill: ${color} !important }`,
-        `marker path:not([stroke]), .arrowheadPath:not([stroke]) { stroke: ${color} !important }`
+        `${scoped("[data-default-stroke]")} { stroke: ${color} !important }`,
+        `${scoped("marker path:not([fill])", ".arrowheadPath:not([fill])")} { fill: ${color} !important }`,
+        `${scoped("marker path:not([stroke])", ".arrowheadPath:not([stroke])")} { stroke: ${color} !important }`
       );
     }
     if (gEdge.lineThickness != null) {
-      rules.push(`[data-default-width] { stroke-width: ${sanitizeCssValue(String(gEdge.lineThickness))}px !important }`);
+      rules.push(`${scoped("[data-default-width]")} { stroke-width: ${sanitizeCssValue(String(gEdge.lineThickness))}px !important }`);
     }
 
     if (gEdge.fontFamily)
@@ -182,7 +196,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       edgeLabelRules.push(`color: ${sanitizeCssValue(gEdge.fontColor)} !important; fill: ${sanitizeCssValue(gEdge.fontColor)} !important`);
     if (edgeLabelRules.length > 0) {
       rules.push(
-        `.edgeLabel, .edgeLabel .label, .edgeLabel span { ${edgeLabelRules.join("; ")} }`
+        `${scoped(".edgeLabel", ".edgeLabel .label", ".edgeLabel span", ".edgeLabel text", ".edgeLabel tspan")} { ${edgeLabelRules.join("; ")} }`
       );
     }
   }
@@ -191,6 +205,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
   if (styles.nodes) {
     for (const [nodeId, ns] of Object.entries(styles.nodes)) {
       const safeNodeId = sanitizeCssSelector(nodeId);
+      const group = `g[id*="flowchart-${safeNodeId}-"]`;
       const rectRules: string[] = [];
       const labelRules: string[] = [];
 
@@ -200,7 +215,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
         rectRules.push(`stroke: ${sanitizeCssValue(ns.borderColor)} !important`);
       if (rectRules.length > 0) {
         rules.push(
-          `g[id*="flowchart-${safeNodeId}-"] rect, g[id*="flowchart-${safeNodeId}-"] polygon, g[id*="flowchart-${safeNodeId}-"] circle, g[id*="flowchart-${safeNodeId}-"] ellipse { ${rectRules.join("; ")} }`
+          `${children(group, "rect", "polygon", "circle", "ellipse")} { ${rectRules.join("; ")} }`
         );
       }
 
@@ -212,7 +227,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
         labelRules.push(`color: ${sanitizeCssValue(ns.fontColor)} !important; fill: ${sanitizeCssValue(ns.fontColor)} !important`);
       if (labelRules.length > 0) {
         rules.push(
-          `g[id*="flowchart-${safeNodeId}-"] .nodeLabel, g[id*="flowchart-${safeNodeId}-"] .label { ${labelRules.join("; ")} }`
+          `${children(group, ".nodeLabel", ".label")} { ${labelRules.join("; ")} }`
         );
       }
     }
@@ -238,7 +253,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       }
       if (pathRules.length > 0) {
         rules.push(
-          `path.flowchart-link[id="${id}"] { ${pathRules.join("; ")} }`
+          `${scoped(`path.flowchart-link[id="${id}"]`)} { ${pathRules.join("; ")} }`
         );
       }
 
@@ -250,7 +265,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
         labelRules.push(`color: ${sanitizeCssValue(es.fontColor)} !important; fill: ${sanitizeCssValue(es.fontColor)} !important`);
       if (labelRules.length > 0) {
         rules.push(
-          `.edgeLabel [data-id="${id}"] span { ${labelRules.join("; ")} }`
+          `${children(`.edgeLabel [data-id="${id}"]`, "span", "text", "tspan")} { ${labelRules.join("; ")} }`
         );
       }
     }
@@ -266,15 +281,36 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
     path.toggleAttribute("data-eulard-no-markers", width != null && parseFloat(String(width)) === 0);
   }
   if (svgEl.querySelector("[data-eulard-no-markers]")) {
-    rules.push("[data-eulard-no-markers] { marker-start: none !important; marker-mid: none !important; marker-end: none !important }");
+    rules.push(`${scoped("[data-eulard-no-markers]")} { marker-start: none !important; marker-mid: none !important; marker-end: none !important }`);
   }
 
   if (rules.length === 0) return;
 
   const styleEl = document.createElementNS("http://www.w3.org/2000/svg", "style");
   styleEl.setAttribute("data-eulard-styles", "true");
+  svgEl.setAttribute("data-eulard-style-scope", scope);
   styleEl.textContent = rules.join("\n");
   svgEl.prepend(styleEl);
+
+  // Mermaid sizes the viewport before Eulard applies the requested typeface.
+  // Root-local geometry includes the transforms of all nested edge labels.
+  const labelMetricsChanged = gEdge?.fontFamily || gEdge?.fontSize ||
+    Object.values(styles.edges ?? {}).some(style => style.fontFamily || style.fontSize);
+  if (labelMetricsChanged && svgEl.isConnected && svgEl.ownerDocument.defaultView && svgEl.querySelector(".edgeLabel text")) {
+    const original = svgEl.getAttribute("viewBox");
+    if (!original) return;
+    const box = svgEl.viewBox.baseVal;
+    const content = svgEl.getBBox();
+    if (!content.width || !content.height) return;
+    const left = Math.min(box.x, content.x);
+    const top = Math.min(box.y, content.y);
+    const right = Math.max(box.x + box.width, content.x + content.width);
+    const bottom = Math.max(box.y + box.height, content.y + content.height);
+    if (left !== box.x || top !== box.y || right !== box.x + box.width || bottom !== box.y + box.height) {
+      originalViewBoxes.set(svgEl, original);
+      svgEl.setAttribute("viewBox", `${left} ${top} ${right - left} ${bottom - top}`);
+    }
+  }
 }
 
 export function MermaidPreview() {
