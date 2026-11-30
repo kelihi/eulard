@@ -478,6 +478,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     if (diagram?.id === id) {
       set({ diagram: null, isDirty: false, saveError: null });
     }
+    backUpDrafts();
     get().loadDiagrams();
   },
 
