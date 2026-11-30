@@ -2,6 +2,22 @@
 
 All notable changes to Eulard will be documented in this file.
 
+## v0.1.2 — 2026-11-30
+
+### Bug Fixes
+
+- allow cancelling a new edge style before entering a value (c2349fe)
+- skip retired chat models after a catalog lookup (af490a9)
+- give pane shortcuts precedence over canvas editing (563b538)
+
+### Other
+
+- Block ambiguous endpoint styling and identify parallel links in the editor (2654a55)
+- Keep selected object style editors open until an override is entered (4d55fdb)
+- Preserve frontmatter and layered defaults during style edits (8870d5f)
+- Keep native linkStyle indices attached to surviving edges (8d3333c)
+- Require complete finite pairs in node geometry annotations (155407d)
+
 ## v0.1.1 — 2026-11-30
 
 ### Features
