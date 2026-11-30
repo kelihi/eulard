@@ -1,7 +1,7 @@
-import { mermaidToGraph } from "./mermaid-to-graph";
-import { parseAnnotations, serializeAnnotation, stylesFromCode } from "./annotations";
+import { z } from "zod";
 import type { Annotation } from "@/types/annotations";
-import type { DiagramStyles } from "@/types/graph";
+import { parseAnnotations, serializeAnnotation, stylesFromCode } from "./annotations";
+import { mermaidToGraph } from "./mermaid-to-graph";
 
 interface SidecarInputs {
   code: string;
@@ -9,50 +9,111 @@ interface SidecarInputs {
   styleOverrides: string | null;
 }
 
-function parseSidecar<T>(json: string | null): T | null {
+// Only retire a column when *every* entry can be represented in this version
+// of the annotation format. Unknown keys, ambiguous edges or malformed JSON
+// leave that column available to the legacy renderer.
+const positionSchema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
+const color = z.string().min(1).regex(/^[^\s"=]+$/).optional();
+const typography = {
+  fontColor: color,
+  fontFamily: z.string().min(1).regex(/^[^"\r\n\t]+$/).optional(),
+  fontSize: z.number().positive().finite().optional(),
+};
+const nodeStyle = z.object({ ...typography, backgroundColor: color, borderColor: color }).strict();
+const edgeStyle = z.object({ ...typography, lineColor: color, lineThickness: z.number().positive().finite().optional() }).strict();
+const diagramStyles = z.object({
+  globalNode: nodeStyle.optional(),
+  globalEdge: edgeStyle.optional(),
+  nodes: z.record(nodeStyle).optional(),
+  edges: z.record(edgeStyle).optional(),
+}).strict();
+
+function readColumn<T>(value: string, schema: z.ZodType<T>): T | undefined {
   try {
-    return json ? JSON.parse(json) : null;
+    return schema.parse(JSON.parse(value, (key, entry) => {
+      if (key === "__proto__") throw new Error("Unsupported key");
+      return entry;
+    }));
   } catch {
-    return null;
+    return undefined;
   }
 }
 
-function missingStyle<T extends object>(legacy?: T, current?: T): T | undefined {
-  const missing = Object.entries(legacy ?? {}).filter(([key]) => !(key in (current ?? {})));
-  return missing.length ? Object.fromEntries(missing) as T : undefined;
+function missing<T extends object>(legacy: T, current?: T): T | undefined {
+  const entries = Object.entries(legacy).filter(([key]) => !current || !Object.hasOwn(current, key));
+  return entries.length ? Object.fromEntries(entries) as T : undefined;
 }
 
-export function migrateSidecarToCode({ code, positions, styleOverrides }: SidecarInputs): string {
-  if (!positions && !styleOverrides) return code;
+export function migrateSidecarDraft({ code, positions, styleOverrides }: SidecarInputs) {
+  const result = { code, clearPositions: false, clearStyles: false };
+  if (positions === null && styleOverrides === null) return result;
   const graph = mermaidToGraph(code);
-  if (!graph) return code;
+  if (!graph) return result;
 
-  const coords = parseSidecar<Record<string, { x: number; y: number }>>(positions);
-  const legacy = parseSidecar<DiagramStyles>(styleOverrides);
-  const current = stylesFromCode(code);
-  const { annotations } = parseAnnotations(code);
-  const positioned = new Set(annotations.flatMap((ann) =>
-    ann.kind === "node" && ann.position ? [ann.id] : []
-  ));
+  const ids = new Set(graph.nodes.map(node => node.id));
+  const { annotations, malformed } = parseAnnotations(code);
+  // A malformed directive might already contain a newer but unreadable value.
+  if (malformed.length) return result;
   const additions: Annotation[] = [];
-  for (const { id } of graph.nodes) {
-    const point = coords?.[id];
-    const position = point && Number.isFinite(point.x) && Number.isFinite(point.y) && !positioned.has(id)
-      ? point : undefined;
-    const style = missingStyle(legacy?.nodes?.[id], current.nodes?.[id]);
-    if (position || style) additions.push({ kind: "node", id, position, style });
+  if (positions !== null) {
+    const map = readColumn(positions, z.record(z.unknown()));
+    if (map) {
+      const positioned = new Set(annotations.flatMap(a => a.kind === "node" && a.position ? [a.id] : []));
+      result.clearPositions = true;
+      for (const [id, value] of Object.entries(map)) {
+        const position = positionSchema.safeParse(value);
+        if (!ids.has(id) || !position.success) {
+          result.clearPositions = false;
+        } else if (!positioned.has(id)) {
+          additions.push({ kind: "node", id, position: position.data });
+        }
+      }
+    }
   }
-  for (const { id, source, target } of graph.edges) {
-    const edgeKey = `${source}->${target}`;
-    const style = missingStyle(legacy?.edges?.[edgeKey] ?? legacy?.edges?.[id], current.edges?.[edgeKey]);
-    if (style) additions.push({ kind: "edge", source, target, style });
-  }
-  const nodeDefaults = missingStyle(legacy?.globalNode, current.globalNode);
-  if (nodeDefaults) additions.push({ kind: "defaults", scope: "node", style: nodeDefaults });
-  const edgeDefaults = missingStyle(legacy?.globalEdge, current.globalEdge);
-  if (edgeDefaults) additions.push({ kind: "defaults", scope: "edge", style: edgeDefaults });
 
-  if (!additions.length) return code;
-  const newline = code.includes("\r\n") ? "\r\n" : "\n";
-  return code + newline + additions.map((ann) => `    ${serializeAnnotation(ann)}`).join(newline);
+  const legacy = styleOverrides === null ? undefined : readColumn(styleOverrides, diagramStyles);
+  if (legacy && Object.keys(legacy.nodes ?? {}).every(id => ids.has(id))) {
+    const current = stylesFromCode(code);
+    const edgeAnnotations: Annotation[] = [];
+    const validEdges = Object.entries(legacy.edges ?? {}).every(([key, legacyStyle]) => {
+      const edge = graph.edges.find(e => e.id === key || `${e.source}->${e.target}` === key);
+      if (!edge || graph.edges.filter(e => e.source === edge.source && e.target === edge.target).length !== 1) return false;
+      const style = missing(legacyStyle, current.edges?.[`${edge.source}->${edge.target}`]);
+      if (style) edgeAnnotations.push({ kind: "edge", source: edge.source, target: edge.target, style });
+      return true;
+    });
+    if (validEdges) {
+      additions.push(...edgeAnnotations);
+      for (const [id, legacyStyle] of Object.entries(legacy.nodes ?? {})) {
+        const style = missing(legacyStyle, current.nodes?.[id]);
+        if (style) additions.push({ kind: "node", id, style });
+      }
+      for (const scope of ["node", "edge"] as const) {
+        const key = scope === "node" ? "globalNode" : "globalEdge";
+        const style = missing(legacy[key] ?? {}, current[key]);
+        if (!style) continue;
+        const directive = { kind: "defaults", scope, style } as const;
+        const header = `%%@ defaults ${scope}`;
+        const line = new RegExp(`^([ \\t]*%%@[ \\t]+defaults[ \\t]+${scope}\\b[^\\r\\n]*)`, "m");
+        if (line.test(result.code)) {
+          const fields = serializeAnnotation(directive).slice(header.length);
+          result.code = result.code.replace(line, match => match + fields);
+        } else {
+          additions.push(directive);
+        }
+      }
+      result.clearStyles = true;
+    }
+  }
+
+  if (additions.length) {
+    const newline = code.includes("\r\n") ? "\r\n" : "\n";
+    if (!result.code.endsWith("\n")) result.code += newline;
+    result.code += additions.map(a => "    " + serializeAnnotation(a)).join(newline);
+  }
+  return result;
+}
+
+export function migrateSidecarToCode(input: SidecarInputs): string {
+  return migrateSidecarDraft(input).code;
 }

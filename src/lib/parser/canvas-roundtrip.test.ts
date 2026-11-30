@@ -20,7 +20,7 @@ describe("canvas editing", () => {
 
   it.each([
     "A --> B & C",
-    "A --> B:::highlight",
+    "A --> B:::",
     "A --> B; C --> D",
     "class A active; X --> Y",
     "A --- B",
@@ -67,6 +67,13 @@ describe("canvas editing", () => {
     expect(result).toContain("%%@ edge classDefining->B custom=true");
     expect(result).toContain("%%@ node Dormant pos=0,0");
     expect(graphToMermaid(mermaidToGraph(result)!)).toBe(result);
+  });
+
+  it("preserves class membership on nodes inside an edge chain", () => {
+    const code = "flowchart LR\n  A --> B[End]:::urgent --> Ship\n  classDef urgent fill:red";
+    const graph = mermaidToGraph(code)!;
+    expect(graph.edges).toHaveLength(2);
+    expect(graphToMermaid(graph)).toContain("class B urgent");
   });
 
   it("migrates legacy data once and preserves newer authored values and source", () => {

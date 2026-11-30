@@ -180,7 +180,7 @@ export function applyUpdateNodes(
           ...(update.type !== undefined && { type: update.type }),
           ...(update.position !== undefined && { position: update.position }),
           ...(update.size !== undefined && { size: update.size }),
-          ...(update.style !== undefined && { style: update.style }),
+          ...(update.style !== undefined && { style: { ...node.style, ...update.style } }),
         };
       }),
     },

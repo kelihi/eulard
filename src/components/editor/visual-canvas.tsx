@@ -21,7 +21,8 @@ import { useDiagramStore } from "@/stores/diagram-store";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
 import { graphToReactFlow } from "@/lib/parser/graph-to-reactflow";
 import { graphToMermaid } from "@/lib/parser/graph-to-mermaid";
-import { autoLayout } from "@/lib/parser/auto-layout";
+import { autoLayout, incrementalLayout } from "@/lib/parser/auto-layout";
+import { parseAnnotations } from "@/lib/parser/annotations";
 import { writeCanvasGeometry } from "@/lib/parser/reactflow-to-graph";
 import { customNodeTypes } from "./custom-nodes";
 import { customEdgeTypes } from "./custom-edges";
@@ -53,10 +54,13 @@ export function VisualCanvas() {
   const graph = useMemo(() => {
     const parsed = mermaidToGraph(code);
     if (!parsed) return null;
-    const needsLayout = parsed.nodes.every((node) => node.position.x === 0 && node.position.y === 0);
-    if (!needsLayout) return parsed;
+    const positioned = new Set(parseAnnotations(code).annotations.flatMap((ann) =>
+      ann.kind === "node" && ann.position ? [ann.id] : []
+    ));
+    const missing = parsed.nodes.filter((node) => !positioned.has(node.id)).map((node) => node.id);
+    if (!missing.length) return parsed;
     try {
-      return autoLayout(parsed);
+      return missing.length === parsed.nodes.length ? autoLayout(parsed) : incrementalLayout(parsed, missing);
     } catch {
       return null;
     }
@@ -448,7 +452,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
   );
 
   return (
-    <div className="h-full w-full relative">
+    <div className="h-full w-full relative" data-export-canvas={code}>
       <CanvasToolbar
         onAddNode={(shape) => {
           if (isLocked) return;

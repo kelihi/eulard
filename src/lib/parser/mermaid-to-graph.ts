@@ -103,6 +103,11 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
       ensureNode(nodes, current.node);
       const id = current.node.id;
       if (groupIds.has(id)) return null;
+      const inlineClass = current.rest.match(/^:::([\w-]+)/);
+      if (inlineClass) {
+        passthrough.push(`    class ${id} ${inlineClass[1]}`);
+        current.rest = current.rest.slice(inlineClass[0].length).trimStart();
+      }
       if (group && parents.get(id) !== group.id) {
         if (parents.has(id)) return null;
         group.nodeIds.push(id);

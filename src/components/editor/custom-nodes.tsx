@@ -90,6 +90,7 @@ function EditableLabel({
 
   return (
     <span
+      data-export-node-label
       onDoubleClick={handleDoubleClick}
       className="cursor-default select-none"
       style={{ whiteSpace: "pre-line" }}
@@ -391,8 +392,8 @@ function TrapezoidNode({ data, selected }: NodeProps) {
 
 function SubgraphNode({ data }: NodeProps) {
   return (
-    <div className="h-full w-full rounded-lg border-2 border-dashed border-[var(--border)] bg-[var(--muted)]/25">
-      <div className="px-3 py-1.5 text-sm font-semibold text-[var(--muted-foreground)]">{String(data.label)}</div>
+    <div data-export-group className="h-full w-full rounded-lg border-2 border-dashed border-[var(--border)] bg-[var(--muted)]/25">
+      <div data-export-group-label className="px-3 py-1.5 text-sm font-semibold text-[var(--muted-foreground)]">{String(data.label)}</div>
     </div>
   );
 }

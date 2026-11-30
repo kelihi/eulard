@@ -10,10 +10,12 @@ export function Toolbar() {
   const title = useDiagramStore((s) => s.diagram?.title ?? "diagram");
   const [exporting, setExporting] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleExport = async (format: "png" | "svg" | "mermaid") => {
     setExporting(true);
     setShowMenu(false);
+    setError(null);
     try {
       const filename = title.replace(/[^a-zA-Z0-9-_]/g, "_") || "diagram";
       switch (format) {
@@ -28,15 +30,16 @@ export function Toolbar() {
           break;
       }
     } catch (err) {
-      console.error("Export failed:", err instanceof Error ? err.message : String(err));
+      setError(err instanceof Error ? err.message : "Export failed. Try again.");
+    } finally {
+      setExporting(false);
     }
-    setExporting(false);
   };
 
   return (
     <div className="relative">
       <button
-        onClick={() => setShowMenu(!showMenu)}
+        onClick={() => { setError(null); setShowMenu(!showMenu); }}
         disabled={exporting || !code.trim()}
         className="flex items-center gap-1.5 px-2 py-1 text-xs rounded hover:bg-[var(--muted)] disabled:opacity-30 transition-all"
         title="Export diagram"
@@ -45,6 +48,7 @@ export function Toolbar() {
         <span>{exporting ? "Exporting..." : "Export"}</span>
       </button>
 
+      {error && <div role="alert" className="absolute right-0 z-30 mt-1 w-64 rounded border bg-[var(--background)] p-2 text-xs text-[var(--destructive)]">{error}</div>}
       {showMenu && (
         <>
           <div
