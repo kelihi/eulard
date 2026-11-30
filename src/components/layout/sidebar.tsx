@@ -44,6 +44,7 @@ export function Sidebar() {
   const [clientPickerFolderId, setClientPickerFolderId] = useState<string | null>(null);
   const [sharedFoldersExpanded, setSharedFoldersExpanded] = useState(true);
   const [shareFolderModal, setShareFolderModal] = useState<{ id: string; name: string } | null>(null);
+  const [createError, setCreateError] = useState("");
 
   useEffect(() => {
     loadDiagrams();
@@ -67,8 +68,14 @@ export function Sidebar() {
   };
 
   const handleCreateDiagram = async (folderId?: string) => {
-    const id = await createDiagram(folderId);
-    router.push(`/editor/${id}`);
+    setCreateError("");
+    try {
+      const id = await createDiagram(folderId);
+      router.push(`/editor/${id}`);
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : "Could not create the diagram.");
+      loadFolders();
+    }
   };
 
   const handleDelete = async (e: React.MouseEvent, id: string) => {
@@ -197,6 +204,7 @@ export function Sidebar() {
 
       {/* Folder + diagram list */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1">
+        {createError && <p role="alert" className="px-2 py-1 text-xs text-red-600">{createError}</p>}
         {/* Folders */}
         {folders.map((folder) => {
           const isExpanded = expandedFolders.has(folder.id);

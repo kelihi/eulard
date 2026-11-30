@@ -4,8 +4,6 @@ import { authenticateRequest } from "@/lib/auth";
 import {
   getFolder,
   getUserById,
-  getUserByEmail,
-  createUser,
   listFolderShares,
   shareFolder,
   removeFolderShare,
@@ -13,7 +11,7 @@ import {
 } from "@/lib/db";
 import { generateId } from "@/lib/utils";
 import { logger } from "@/lib/logger";
-import { randomBytes } from "crypto";
+import { getShareRecipient } from "@/lib/share-recipient";
 
 // GET /api/folders/[id]/shares — list shares for a folder
 export async function GET(
@@ -84,49 +82,26 @@ export async function POST(
     }
 
     const email = parsed.data.email.toLowerCase().trim();
-    let targetUser = await getUserByEmail(email);
-    let invited = false;
-    let guestPassword: string | null = null;
+    const { recipientId, invited, signInHint } = await getShareRecipient(email);
 
-    // Invite-on-share: auto-create user if not found
-    if (!targetUser) {
-      const orgDomains = (process.env.AUTH_GOOGLE_ALLOWED_DOMAINS || "").split(",").map(d => d.trim()).filter(Boolean);
-      const emailDomain = email.split("@")[1];
-      const isOrgEmail = orgDomains.includes(emailDomain);
-
-      if (isOrgEmail) {
-        await createUser(generateId(), email, email.split("@")[0], "GOOGLE_OAUTH_USER", "user");
-      } else {
-        guestPassword = randomBytes(6).toString("base64url");
-        const { hash } = await import("bcryptjs");
-        const passwordHash = await hash(guestPassword, 12);
-        await createUser(generateId(), email, email.split("@")[0], passwordHash, "user");
-      }
-      targetUser = await getUserByEmail(email);
-      invited = true;
-    }
-
-    if (!targetUser) {
-      log.done(500, "failed to create invited user", { userId: user.id });
-      return NextResponse.json({ error: "Failed to invite user" }, { status: 500 });
-    }
-
-    if (targetUser.id === user.id) {
+    if (recipientId === user.id) {
       log.done(400, "cannot share with self", { userId: user.id });
       return NextResponse.json({ error: "Cannot share with yourself" }, { status: 400 });
     }
 
-    await shareFolder(
+    const shared = await shareFolder(
       generateId(),
       folderId,
-      targetUser.id,
+      user.id,
+      recipientId,
       parsed.data.permission
     );
+    if (!shared) return NextResponse.json({ error: "Folder not found or not owner" }, { status: 404 });
 
     const shares = await listFolderShares(folderId);
     log.done(201, invited ? `invited and shared folder with ${email}` : `shared folder with ${email}`, { userId: user.id });
     return NextResponse.json(
-      { shares, invited, guestPassword },
+      { shares, invited, signInHint },
       { status: 201 }
     );
   } catch (err) {
@@ -221,7 +196,8 @@ export async function PUT(
       return NextResponse.json({ error: "Target user not found" }, { status: 400 });
     }
 
-    await transferFolderOwnership(folderId, parsed.data.newOwnerId);
+    const transferred = await transferFolderOwnership(folderId, user.id, parsed.data.newOwnerId);
+    if (!transferred) return NextResponse.json({ error: "Folder not found or not owner" }, { status: 404 });
     log.done(200, `transferred folder ownership to ${parsed.data.newOwnerId}`, { userId: user.id });
     return NextResponse.json({ ok: true });
   } catch (err) {
