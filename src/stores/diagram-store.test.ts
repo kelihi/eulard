@@ -28,6 +28,22 @@ afterEach(() => {
 });
 
 describe("editor saves", () => {
+  it("refuses ambiguous endpoint overrides while styling a unique edge on the same diagram", async () => {
+    const code = [
+      "flowchart LR", "A -->|first| B", "A -->|second| B", "B --> C",
+      "linkStyle 1 stroke:purple", "%%@ edge A->B color=green",
+    ].join("\n");
+    fetchMock.mockResolvedValueOnce(Response.json(diagram("parallel", code)));
+    await store().loadDiagram("parallel");
+    store().setEdgeStyle("A->B", { lineColor: "red" });
+    store().setEdgeStyle("A->B", {});
+    expect(store().diagram?.code).toBe(code);
+    expect(store().isDirty).toBe(false);
+    store().setEdgeStyle("B->C", { lineColor: "blue" });
+    expect(store().diagram?.code).toContain("%%@ edge B->C color=blue");
+    expect(store().diagram?.code).toContain("%%@ edge A->B color=green");
+    expect(store().diagram?.code).toContain("linkStyle 1 stroke:purple");
+  });
   it("keeps edits made during a slow save and writes them using the returned revision", async () => {
     const first = diagram("slow");
     let finish!: (response: Response) => void;

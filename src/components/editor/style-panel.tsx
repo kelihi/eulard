@@ -3,6 +3,7 @@
 import { useState, useCallback, useMemo } from "react";
 import { useDiagramStore } from "@/stores/diagram-store";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
+import { parallelEdgeKeys } from "@/lib/graph-operations";
 import { stylesFromCode } from "@/lib/parser/annotations";
 import type {
   NodeStyleOverride,
@@ -140,7 +141,7 @@ interface ObjectStyleSectionProps {
   isEdge: boolean;
   onUpdateNodeStyle: (id: string, style: NodeStyleOverride) => void;
   onUpdateEdgeStyle: (id: string, style: EdgeStyleOverride) => void;
-  onRemoveOverride: (id: string) => void;
+  onRemoveOverride?: (id: string) => void;
 }
 
 function ObjectStyleSection({
@@ -168,13 +169,13 @@ function ObjectStyleSection({
             {title}: {objectLabel}
           </span>
         </button>
-        <button
+        {onRemoveOverride && <button
           onClick={() => onRemoveOverride(objectId)}
           className="p-1 mr-1 rounded hover:bg-[var(--muted)] text-[var(--muted-foreground)]"
           title="Remove style override"
         >
           <X size={10} />
-        </button>
+        </button>}
       </div>
       {open && (
         <div className="px-2 pb-2 space-y-1.5 border-t border-[var(--border)]">
@@ -374,11 +375,10 @@ export function StylePanel({
       ) as Record<string, string>,
     };
   }, [diagramGraph]);
-  const selectedEdgeKey = useMemo(() => {
-    if (!selectedEdgeId || !diagramGraph) return null;
-    const edge = diagramGraph.edges.find((e) => e.id === selectedEdgeId);
-    return edge ? `${edge.source}->${edge.target}` : null;
-  }, [diagramGraph, selectedEdgeId]);
+  const parallel = useMemo(() => parallelEdgeKeys(diagramGraph?.edges ?? []), [diagramGraph]);
+  const selectedIndex = diagramGraph?.edges.findIndex((edge) => edge.id === selectedEdgeId) ?? -1;
+  const selectedEdge = diagramGraph?.edges[selectedIndex];
+  const selectedEdgeKey = selectedEdge && `${selectedEdge.source}->${selectedEdge.target}`;
   const globalNode = useMemo(() => styles.globalNode ?? {}, [styles.globalNode]);
   const globalEdge = useMemo(() => styles.globalEdge ?? {}, [styles.globalEdge]);
   const nodeOverrides = useMemo(() => styles.nodes ?? {}, [styles.nodes]);
@@ -434,13 +434,9 @@ export function StylePanel({
     });
   }, [selectedNodeId, globalNode, nodeOverrides, setNodeStyle]);
 
-  const addSelectedEdgeOverride = useCallback(() => {
-    if (!selectedEdgeKey) return;
-    setEdgeStyle(selectedEdgeKey, {
-      ...globalEdge,
-      ...(edgeOverrides[selectedEdgeKey] ?? {}),
-    });
-  }, [selectedEdgeKey, globalEdge, edgeOverrides, setEdgeStyle]);
+  // Let a user set the first override even when there are no global defaults to copy.
+  const editableEdgeOverrides = { ...edgeOverrides };
+  if (selectedEdgeKey && !parallel.has(selectedEdgeKey)) editableEdgeOverrides[selectedEdgeKey] ??= {};
 
   const resetAll = useCallback(() => {
     setGlobalNodeStyle({});
@@ -476,7 +472,7 @@ export function StylePanel({
           <button
             onClick={resetAll}
             className="flex items-center gap-1 px-1.5 py-0.5 text-xs rounded hover:bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors"
-            title="Reset all styles"
+            title="Reset editable styles"
           >
             <RotateCcw size={10} />
             Reset
@@ -486,6 +482,11 @@ export function StylePanel({
 
       {/* Scrollable content */}
       <div className="flex-1 overflow-y-auto">
+        {selectedEdgeKey && parallel.has(selectedEdgeKey) && (
+          <p role="status" className="p-2 text-xs">
+            These connections share endpoints. Use <code>linkStyle {selectedIndex}</code> in the code editor to style the selected connection.
+          </p>
+        )}
         {/* Global Node Styles */}
         <Section title="Node Defaults">
           <SelectInput
@@ -585,14 +586,6 @@ export function StylePanel({
                 + Style &quot;{graphLabels.nodeLabels[selectedNodeId] ?? selectedNodeId}&quot;
               </button>
             )}
-            {selectedEdgeKey && !edgeOverrides[selectedEdgeKey] && (
-              <button
-                onClick={addSelectedEdgeOverride}
-                className="text-xs px-2 py-0.5 rounded border border-[var(--primary)] text-[var(--primary)] hover:bg-[var(--primary)]/10 transition-colors"
-              >
-                + Style edge &quot;{graphLabels.edgeLabels[selectedEdgeKey] ?? selectedEdgeKey}&quot;
-              </button>
-            )}
             {!selectedNodeId && !selectedEdgeId && !hasNodeOverrides && !hasEdgeOverrides && (
               <span className="text-xs text-[var(--muted-foreground)] italic">
                 Select a node or edge in the canvas to add per-object styles
@@ -616,7 +609,11 @@ export function StylePanel({
           ))}
 
           {/* Existing edge overrides */}
-          {Object.entries(edgeOverrides).map(([id, style]) => (
+          {Object.entries(editableEdgeOverrides).map(([id, style]) => parallel.has(id) ? (
+            <p key={id} className="py-1 text-xs text-[var(--muted-foreground)]">
+              {id.replace("->", " → ")} has multiple connections. Edit individual line styles in the code editor.
+            </p>
+          ) : (
             <ObjectStyleSection
               key={`edge-${id}`}
               title="Edge"
@@ -626,7 +623,7 @@ export function StylePanel({
               isEdge={true}
               onUpdateNodeStyle={updateNodeStyle}
               onUpdateEdgeStyle={updateEdgeStyle}
-              onRemoveOverride={removeEdgeOverride}
+              onRemoveOverride={edgeOverrides[id] ? removeEdgeOverride : undefined}
             />
           ))}
         </Section>
