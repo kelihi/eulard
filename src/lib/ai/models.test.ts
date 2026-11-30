@@ -61,7 +61,7 @@ describe("models", () => {
     expect(modelId).toBe("claude-opus-4-8");
   });
 
-  it("falls back to the admin model when the client model is invalid", async () => {
+  it("skips retired client and admin models when the catalog is available", async () => {
     const mockedFetch = vi.mocked(fetch);
     mockedFetch.mockResolvedValueOnce({
       ok: true,
@@ -72,9 +72,16 @@ describe("models", () => {
       }),
     } as unknown as Response);
 
+    await getAvailableModels(true);
     vi.mocked(getSetting).mockResolvedValueOnce("claude-opus-4-8");
+    expect(await resolveModelId("claude-retired")).toBe("claude-opus-4-8");
+    vi.mocked(getSetting).mockResolvedValueOnce("claude-retired");
+    expect(await resolveModelId()).toBe("claude-opus-4-8");
+  });
 
-    const modelId = await resolveModelId("not-a-real-model");
-    expect(modelId).toBe("claude-opus-4-8");
+  it("keeps a configured model when the catalog cannot be checked", async () => {
+    delete process.env.ANTHROPIC_API_KEY;
+    await getAvailableModels(true);
+    expect(await resolveModelId("claude-custom-latest")).toBe("claude-custom-latest");
   });
 });

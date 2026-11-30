@@ -131,13 +131,11 @@ export async function resolveModelId(clientModel?: string | null): Promise<strin
   ]);
 
   const availableIds = new Set(availableModels.map((m) => m.id));
-
-  if (clientModel && (availableIds.has(clientModel) || isKnownClaudeModelId(clientModel))) {
-    return clientModel;
-  }
-
-  if (adminModel && (availableIds.has(adminModel) || isKnownClaudeModelId(adminModel))) {
-    return adminModel;
+  for (const id of [clientModel, adminModel]) {
+    if (!id) continue;
+    if (availableIds.has(id)) return id;
+    // Without a catalog, a configured model may be newer than the bundled list.
+    if (availableModels === FALLBACK_MODELS && isKnownClaudeModelId(id)) return id;
   }
 
   return availableModels[0]?.id ?? FALLBACK_MODELS[0].id;
