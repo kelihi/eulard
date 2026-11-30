@@ -6,6 +6,9 @@ All notable changes to Eulard will be documented in this file.
 
 ### Bug Fixes
 
+- keep line and label styles on the same connection when a parallel link is added or deleted (f51331f)
+- hide arrowheads with zero-width lines in Preview and its SVG and PNG exports (6c00a62)
+- match preview styles to parsed endpoints, custom IDs and parallel link occurrences (23401cd)
 - preserve explicit zero line width in styles and serialization (a7b69e0)
 - open object style controls without writing inherited paint (e9da633)
 - retain ambiguous endpoint annotations without styling a parallel link (b3cde03)
