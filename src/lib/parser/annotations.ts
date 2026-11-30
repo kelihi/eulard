@@ -276,7 +276,7 @@ function serializeNodeAnnotation(ann: NodeAnnotation): string {
 function serializeEdgeAnnotation(ann: EdgeAnnotation): string {
   const parts: string[] = ["%%@", "edge", `${ann.source}->${ann.target}`];
   if (ann.style?.lineColor) parts.push(`color=${quoteIfNeeded(ann.style.lineColor)}`);
-  if (ann.style?.lineThickness) parts.push(`width=${ann.style.lineThickness}`);
+  if (Number.isFinite(ann.style?.lineThickness)) parts.push(`width=${ann.style!.lineThickness}`);
   if (ann.style?.fontFamily) parts.push(`font=${quoteIfNeeded(ann.style.fontFamily)}`);
   if (ann.style?.fontSize) parts.push(`fontSize=${ann.style.fontSize}`);
   if (ann.style?.fontColor) parts.push(`fontColor=${quoteIfNeeded(ann.style.fontColor)}`);
@@ -301,10 +301,14 @@ function defaultsFields(scope: DefaultsAnnotation["scope"], style: NodeStyleOver
 function serializeDefaultsAnnotation(ann: DefaultsAnnotation): string {
   const parts = ["%%@", "defaults", ann.scope];
   for (const [key, value] of Object.entries(defaultsFields(ann.scope, ann.style))) {
-    if (value) parts.push(`${key}=${quoteIfNeeded(String(value))}`);
+    if (hasFieldValue(value)) parts.push(`${key}=${quoteIfNeeded(String(value))}`);
   }
   for (const [k, v] of Object.entries(ann.extra ?? {})) parts.push(`${k}=${quoteIfNeeded(v)}`);
   return parts.join(" ");
+}
+
+function hasFieldValue(value: string | number | undefined): boolean {
+  return typeof value === "number" ? Number.isFinite(value) : !!value;
 }
 
 /** Edit the effective value of each field, retaining the surrounding authored source. */
@@ -325,7 +329,7 @@ export function upsertDefaultsAnnotation(code: string, scope: DefaultsAnnotation
       const key = token.replaceAll('"', "").split("=", 1)[0];
       if (!token.includes("=") || !Object.hasOwn(desired, key)) return raw;
       const value = desired[key];
-      if (!value) return "";
+      if (!hasFieldValue(value)) return "";
       if (seen.has(key) || current[key] === value) return raw;
       return space + key + "=" + quoteIfNeeded(String(value));
     });
@@ -341,7 +345,7 @@ export function upsertDefaultsAnnotation(code: string, scope: DefaultsAnnotation
   }
 
   const additions = Object.entries(desired)
-    .filter(([key, value]) => value && !seen.has(key))
+    .filter(([key, value]) => hasFieldValue(value) && !seen.has(key))
     .map(([key, value]) => `${key}=${quoteIfNeeded(String(value))}`);
   const result = lines.join("");
   if (!additions.length) return result;

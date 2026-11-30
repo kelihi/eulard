@@ -122,7 +122,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
         `marker path:not([stroke]), .arrowheadPath:not([stroke]) { stroke: ${color} !important }`
       );
     }
-    if (gEdge.lineThickness) {
+    if (gEdge.lineThickness != null) {
       rules.push(`[data-default-width] { stroke-width: ${sanitizeCssValue(String(gEdge.lineThickness))}px !important }`);
     }
 
@@ -185,7 +185,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
 
       if (es.lineColor)
         pathRules.push(`stroke: ${sanitizeCssValue(es.lineColor)} !important`);
-      if (es.lineThickness)
+      if (es.lineThickness != null)
         pathRules.push(`stroke-width: ${sanitizeCssValue(String(es.lineThickness))}px !important`);
       if (pathRules.length > 0) {
         rules.push(

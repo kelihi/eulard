@@ -52,7 +52,7 @@ function useEdgeStyles(edgeId: string): { pathStyle: React.CSSProperties; labelS
       const pathStyle: React.CSSProperties = {};
       const labelStyle: React.CSSProperties = {};
       if (merged.lineColor) pathStyle.stroke = merged.lineColor;
-      if (merged.lineThickness) pathStyle.strokeWidth = merged.lineThickness;
+      if (merged.lineThickness != null) pathStyle.strokeWidth = merged.lineThickness;
       if (merged.fontFamily) labelStyle.fontFamily = merged.fontFamily;
       if (merged.fontSize) labelStyle.fontSize = `${merged.fontSize}px`;
       if (merged.fontColor) labelStyle.color = merged.fontColor;

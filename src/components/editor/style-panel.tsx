@@ -27,6 +27,7 @@ const FONT_OPTIONS = [
 const FONT_SIZE_OPTIONS = [10, 11, 12, 13, 14, 16, 18, 20, 24];
 
 const THICKNESS_OPTIONS = [
+  { label: "Hidden (0px)", value: 0 },
   { label: "Thin (1px)", value: 1 },
   { label: "Normal (2px)", value: 2 },
   { label: "Medium (3px)", value: 3 },
@@ -469,7 +470,7 @@ export function StylePanel({
   const hasEdgeOverrides = Object.keys(edgeOverrides).length > 0;
   const hasAnyStyles =
     Object.values(globalNode).some(Boolean) ||
-    Object.values(globalEdge).some(Boolean) ||
+    Object.values(globalEdge).some(value => value === 0 || Boolean(value)) ||
     hasNodeOverrides ||
     hasEdgeOverrides;
 
