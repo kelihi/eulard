@@ -125,6 +125,13 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
     originalViewBoxes.delete(svgEl);
   }
 
+  // Preview and Mermaid's temporary measuring SVG share a document. Scope
+  // each selector independently so standalone SVG readers can use plain CSS.
+  const scope = String(++styleScopeCounter);
+  const scoped = (...selectors: string[]) =>
+    selectors.map(selector => `[data-eulard-style-scope="${scope}"] ${selector}`).join(", ");
+  const children = (parent: string, ...selectors: string[]) =>
+    scoped(...selectors.map(selector => `${parent} ${selector}`));
   const rules: string[] = [];
   const paths = Array.from(svgEl.querySelectorAll<SVGPathElement>(".edgePath path, path.flowchart-link"));
   const localWidths = new Map<SVGPathElement, number>();
@@ -142,7 +149,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       nodeRectRules.push(`stroke: ${sanitizeCssValue(gNode.borderColor)} !important`);
     if (nodeRectRules.length > 0) {
       rules.push(
-        `.node :is(rect, polygon, circle, ellipse, path) { ${nodeRectRules.join("; ")} }`
+        `${children(".node", "rect", "polygon", "circle", "ellipse", "path")} { ${nodeRectRules.join("; ")} }`
       );
     }
 
@@ -154,7 +161,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       nodeLabelRules.push(`color: ${sanitizeCssValue(gNode.fontColor)} !important; fill: ${sanitizeCssValue(gNode.fontColor)} !important`);
     if (nodeLabelRules.length > 0) {
       rules.push(
-        `.node :is(.nodeLabel, .label) { ${nodeLabelRules.join("; ")} }`
+        `${children(".node", ".nodeLabel", ".label")} { ${nodeLabelRules.join("; ")} }`
       );
     }
   }
@@ -172,13 +179,13 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
     const color = gEdge.lineColor?.trim();
     if (color && isLineColor(color)) {
       rules.push(
-        `[data-default-stroke] { stroke: ${color} !important }`,
-        `:is(marker path, .arrowheadPath):not([fill]) { fill: ${color} !important }`,
-        `:is(marker path, .arrowheadPath):not([stroke]) { stroke: ${color} !important }`
+        `${scoped("[data-default-stroke]")} { stroke: ${color} !important }`,
+        `${scoped("marker path:not([fill])", ".arrowheadPath:not([fill])")} { fill: ${color} !important }`,
+        `${scoped("marker path:not([stroke])", ".arrowheadPath:not([stroke])")} { stroke: ${color} !important }`
       );
     }
     if (gEdge.lineThickness != null) {
-      rules.push(`[data-default-width] { stroke-width: ${sanitizeCssValue(String(gEdge.lineThickness))}px !important }`);
+      rules.push(`${scoped("[data-default-width]")} { stroke-width: ${sanitizeCssValue(String(gEdge.lineThickness))}px !important }`);
     }
 
     if (gEdge.fontFamily)
@@ -189,7 +196,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       edgeLabelRules.push(`color: ${sanitizeCssValue(gEdge.fontColor)} !important; fill: ${sanitizeCssValue(gEdge.fontColor)} !important`);
     if (edgeLabelRules.length > 0) {
       rules.push(
-        `:is(.edgeLabel, .edgeLabel .label, .edgeLabel span, .edgeLabel text, .edgeLabel tspan) { ${edgeLabelRules.join("; ")} }`
+        `${scoped(".edgeLabel", ".edgeLabel .label", ".edgeLabel span", ".edgeLabel text", ".edgeLabel tspan")} { ${edgeLabelRules.join("; ")} }`
       );
     }
   }
@@ -198,6 +205,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
   if (styles.nodes) {
     for (const [nodeId, ns] of Object.entries(styles.nodes)) {
       const safeNodeId = sanitizeCssSelector(nodeId);
+      const group = `g[id*="flowchart-${safeNodeId}-"]`;
       const rectRules: string[] = [];
       const labelRules: string[] = [];
 
@@ -207,7 +215,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
         rectRules.push(`stroke: ${sanitizeCssValue(ns.borderColor)} !important`);
       if (rectRules.length > 0) {
         rules.push(
-          `g[id*="flowchart-${safeNodeId}-"] :is(rect, polygon, circle, ellipse) { ${rectRules.join("; ")} }`
+          `${children(group, "rect", "polygon", "circle", "ellipse")} { ${rectRules.join("; ")} }`
         );
       }
 
@@ -219,7 +227,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
         labelRules.push(`color: ${sanitizeCssValue(ns.fontColor)} !important; fill: ${sanitizeCssValue(ns.fontColor)} !important`);
       if (labelRules.length > 0) {
         rules.push(
-          `g[id*="flowchart-${safeNodeId}-"] :is(.nodeLabel, .label) { ${labelRules.join("; ")} }`
+          `${children(group, ".nodeLabel", ".label")} { ${labelRules.join("; ")} }`
         );
       }
     }
@@ -245,7 +253,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       }
       if (pathRules.length > 0) {
         rules.push(
-          `path.flowchart-link[id="${id}"] { ${pathRules.join("; ")} }`
+          `${scoped(`path.flowchart-link[id="${id}"]`)} { ${pathRules.join("; ")} }`
         );
       }
 
@@ -257,7 +265,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
         labelRules.push(`color: ${sanitizeCssValue(es.fontColor)} !important; fill: ${sanitizeCssValue(es.fontColor)} !important`);
       if (labelRules.length > 0) {
         rules.push(
-          `.edgeLabel [data-id="${id}"] :is(span, text, tspan) { ${labelRules.join("; ")} }`
+          `${children(`.edgeLabel [data-id="${id}"]`, "span", "text", "tspan")} { ${labelRules.join("; ")} }`
         );
       }
     }
@@ -273,18 +281,15 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
     path.toggleAttribute("data-eulard-no-markers", width != null && parseFloat(String(width)) === 0);
   }
   if (svgEl.querySelector("[data-eulard-no-markers]")) {
-    rules.push("[data-eulard-no-markers] { marker-start: none !important; marker-mid: none !important; marker-end: none !important }");
+    rules.push(`${scoped("[data-eulard-no-markers]")} { marker-start: none !important; marker-mid: none !important; marker-end: none !important }`);
   }
 
   if (rules.length === 0) return;
 
   const styleEl = document.createElementNS("http://www.w3.org/2000/svg", "style");
   styleEl.setAttribute("data-eulard-styles", "true");
-  // SVG styles participate in document CSS. Keep the currently displayed
-  // diagram from styling Mermaid's temporary SVG while it measures the next one.
-  const scope = String(++styleScopeCounter);
   svgEl.setAttribute("data-eulard-style-scope", scope);
-  styleEl.textContent = rules.map(rule => `[data-eulard-style-scope="${scope}"] ${rule}`).join("\n");
+  styleEl.textContent = rules.join("\n");
   svgEl.prepend(styleEl);
 
   // Mermaid sizes the viewport before Eulard applies the requested typeface.
