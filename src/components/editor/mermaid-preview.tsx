@@ -182,7 +182,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
       edgeLabelRules.push(`color: ${sanitizeCssValue(gEdge.fontColor)} !important; fill: ${sanitizeCssValue(gEdge.fontColor)} !important`);
     if (edgeLabelRules.length > 0) {
       rules.push(
-        `.edgeLabel, .edgeLabel .label, .edgeLabel span { ${edgeLabelRules.join("; ")} }`
+        `.edgeLabel, .edgeLabel .label, .edgeLabel :is(span, text, tspan) { ${edgeLabelRules.join("; ")} }`
       );
     }
   }
@@ -250,7 +250,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, ed
         labelRules.push(`color: ${sanitizeCssValue(es.fontColor)} !important; fill: ${sanitizeCssValue(es.fontColor)} !important`);
       if (labelRules.length > 0) {
         rules.push(
-          `.edgeLabel [data-id="${id}"] span { ${labelRules.join("; ")} }`
+          `.edgeLabel [data-id="${id}"] :is(span, text, tspan) { ${labelRules.join("; ")} }`
         );
       }
     }

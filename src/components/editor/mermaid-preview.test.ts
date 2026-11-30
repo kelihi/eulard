@@ -3,20 +3,24 @@ import { getMermaidInitConfig } from "@/lib/mermaid-theme";
 import { describe, expect, it } from "vitest";
 import { applyStylesToSvg, previewEdgeTopology, stylesFromCodeAndSidecar } from "./mermaid-preview";
 
-it("joins Mermaid's rendered path and label IDs to exact parsed endpoints and source ordinals", async () => {
+it.each([true, false])("joins Mermaid paths and labels to parsed edges with htmlLabels=%s", async (htmlLabels) => {
   // Supply only the SVG measurement missing in jsdom. Mermaid itself parses,
   // lays out and renders this graph, including all path and label identities.
   Object.defineProperty(SVGElement.prototype, "getBBox", {
     configurable: true, value: () => ({ x: 0, y: 0, width: 80, height: 20 }),
   });
+  Object.defineProperty(SVGElement.prototype, "getComputedTextLength", {
+    configurable: true, value() { return (this.textContent?.length ?? 0) * 8; },
+  });
   try {
     mermaid.initialize({ ...getMermaidInitConfig(), theme: "default" });
     const source = [
-      "flowchart LR", "A ~~~ B", "A named@-->|named edge| B", "A --> B",
+      "---", "config:", `  htmlLabels: ${htmlLabels}`, "---",
+      "flowchart LR", "A ~~~ B", "A named@-->|named edge| B", "A -->|another edge| B",
       "C --> D", "C --> D", "X_Y --> Z", "X --> Y_Z", "Only --> One",
       "One --> Tail_Node", "One --> 駅", "linkStyle 7 stroke-width:0px",
       "%%@ edge A->B color=ambiguous", "%%@ edge A->B#0 color=absent",
-      "%%@ edge A->B#1 color=orange fontColor=green", "%%@ edge A->B#2 color=teal",
+      "%%@ edge A->B#1 color=orange fontColor=green fontSize=18 font=Georgia", "%%@ edge A->B#2 color=teal",
       "%%@ edge C->D#1 color=purple", "%%@ edge X_Y->Z color=collision",
       "%%@ edge X->Y_Z#0 color=collision", "%%@ edge Only->One color=brown",
       "%%@ edge One_Tail->Node color=missing", "%%@ edge A->B#3 color=outside",
@@ -39,7 +43,11 @@ it("joins Mermaid's rendered path and label IDs to exact parsed endpoints and so
       .flatMap(rule => Array.from(svg.querySelectorAll(rule.split("{")[0]), el =>
         el.id || el.closest("[data-id]")?.getAttribute("data-id")));
     expect(styledIds("stroke: orange")).toEqual(["named"]);
-    expect(styledIds("color: green")).toContain("named");
+    const label = svg.querySelector('.edgeLabel [data-id="named"]')!;
+    expect(label.querySelector(htmlLabels ? "span" : "text tspan")).toBeTruthy();
+    for (const property of ["color: green", "font-size: 18px", "font-family: Georgia"]) {
+      expect([...new Set(styledIds(property))]).toEqual(["named"]);
+    }
     expect(styledIds("stroke: teal")).toEqual(["L_A_B_3"]);
     expect(styledIds("stroke: purple")).toEqual(["L_C_D_2"]);
     expect(styledIds("stroke: brown")).toEqual(["L_Only_One_0"]);
@@ -55,6 +63,7 @@ it("joins Mermaid's rendered path and label IDs to exact parsed endpoints and so
     expect(svg.querySelector("style[data-eulard-styles]")!.textContent).not.toContain("brown");
   } finally {
     Reflect.deleteProperty(SVGElement.prototype, "getBBox");
+    Reflect.deleteProperty(SVGElement.prototype, "getComputedTextLength");
   }
 });
 
