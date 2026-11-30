@@ -113,8 +113,8 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
       path.toggleAttribute("data-default-stroke", !path.style.getPropertyValue("stroke"));
       path.toggleAttribute("data-default-width", !path.style.getPropertyValue("stroke-width"));
     }
-    if (gEdge.lineColor && isLineColor(gEdge.lineColor)) {
-      const color = gEdge.lineColor;
+    const color = gEdge.lineColor?.trim();
+    if (color && isLineColor(color)) {
       rules.push(
         `[data-default-stroke] { stroke: ${color} !important }`,
         `marker path:not([fill]), .arrowheadPath:not([fill]) { fill: ${color} !important }`,

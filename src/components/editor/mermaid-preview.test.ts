@@ -7,8 +7,9 @@ it("targets only missing native properties with preview defaults", () => {
     <path id="L_A_B_2" class="flowchart-link" style="stroke:purple;stroke-width:5px" />
     <path class="flowchart-link" style="stroke-width:4px" />
     <marker><path stroke="purple" fill="purple"/></marker>`;
-  applyStylesToSvg(svg, { globalEdge: { lineColor: "red", lineThickness: 2 } });
+  applyStylesToSvg(svg, { globalEdge: { lineColor: " red ", lineThickness: 2 } });
   const rules = svg.querySelector("style")!.textContent!;
+  expect(rules).toContain("stroke: red !important");
   const matching = (property: string) => {
     const selector = rules.split("\n").find((line) => line.startsWith("[") && line.includes(`{ ${property}: `))!.split("{")[0];
     return Array.from(svg.querySelectorAll(selector), (path) => path.id);
