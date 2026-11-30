@@ -90,6 +90,7 @@ function EditableLabel({
 
   return (
     <span
+      data-export-node-label
       onDoubleClick={handleDoubleClick}
       className="cursor-default select-none"
       style={{ whiteSpace: "pre-line" }}

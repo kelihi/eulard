@@ -327,6 +327,7 @@ export function MermaidPreview() {
           if (svgEl) {
             const styles = stylesFromCodeAndSidecar(code, styleOverridesJson);
             applyStylesToSvg(svgEl, styles);
+            containerRef.current.dataset.exportPreview = code;
           }
 
           setParseError(null);
@@ -597,6 +598,7 @@ export function MermaidPreview() {
       >
         <div
           ref={containerRef}
+          data-export-preview=""
           className="mermaid-preview p-4 flex items-start justify-center origin-center"
           style={{
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
