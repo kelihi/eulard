@@ -14,7 +14,8 @@ import type { NodeAnnotation, EdgeAnnotation } from "@/types/annotations";
  */
 export function graphToMermaid(graph: FlowchartGraph): string {
   const lines: string[] = [];
-  const emitPositions = graph.nodes.some(
+  const explicitPositions = graph.nodes.some((node) => node.hasExplicitPosition);
+  const emitPositions = !explicitPositions && graph.nodes.some(
     (n) => n.position.x !== 0 || n.position.y !== 0
   );
 
@@ -72,7 +73,7 @@ export function graphToMermaid(graph: FlowchartGraph): string {
 
   const annotationLines: string[] = [];
   for (const node of graph.nodes) {
-    const ann = nodeAnnotation(node, emitPositions);
+    const ann = nodeAnnotation(node, !!node.hasExplicitPosition || emitPositions);
     if (ann) annotationLines.push(`    ${serializeAnnotation(ann)}`);
   }
   for (const edge of graph.edges) {

@@ -1,8 +1,17 @@
 import { describe, it, expect } from "vitest";
 import { graphToMermaid } from "./graph-to-mermaid";
+import { mermaidToGraph } from "./mermaid-to-graph";
 import type { FlowchartGraph } from "@/types/graph";
 
 describe("graphToMermaid — annotation emission", () => {
+  it("preserves a deliberately positioned origin without positioning other nodes", () => {
+    const graph = mermaidToGraph("flowchart LR\n A --> B\n %%@ node A pos=0,0")!;
+    graph.nodes[0].style = { fontSize: 18 };
+    const result = graphToMermaid(graph);
+    expect(result).toContain("node A pos=0,0");
+    expect(result).not.toContain("node B pos=");
+  });
+
   it("emits node directive when position is non-default", () => {
     const g: FlowchartGraph = {
       diagramType: "flowchart",

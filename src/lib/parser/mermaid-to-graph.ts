@@ -175,7 +175,10 @@ function applyAnnotations(
     if (ann.kind === "node") {
       const node = nodes.get(ann.id);
       if (!node) continue;
-      if (ann.position) node.position = ann.position;
+      if (ann.position) {
+        node.position = ann.position;
+        node.hasExplicitPosition = true;
+      }
       if (ann.size) node.size = ann.size;
       if (ann.style) node.style = { ...node.style, ...ann.style };
       if (ann.shape && isMermaidNodeType(ann.shape)) node.type = ann.shape;

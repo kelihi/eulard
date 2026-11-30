@@ -25,6 +25,8 @@ export interface GraphNode {
   label: string;
   type: MermaidNodeType;
   position: { x: number; y: number };
+  /** Source annotations distinguish a deliberate origin from an unplaced node. */
+  hasExplicitPosition?: boolean;
   size?: { width: number; height: number };
   style?: NodeStyleOverride;
 }
