@@ -18,6 +18,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useDiagramStore } from "@/stores/diagram-store";
+import { matchesShortcut } from "@/hooks/use-keyboard-shortcuts";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
 import { graphToReactFlow } from "@/lib/parser/graph-to-reactflow";
 import { graphToMermaid } from "@/lib/parser/graph-to-mermaid";
@@ -404,7 +405,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
   // Keyboard shortcuts: Delete/Backspace, Cmd/Ctrl+D, N
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (isLocked) return;
+      if (isLocked || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       const isEditable =
@@ -413,16 +414,14 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
         target?.isContentEditable === true;
       if (isEditable) return;
 
-      const mod = e.metaKey || e.ctrlKey;
-
-      if (mod && (e.key === "d" || e.key === "D")) {
+      if (matchesShortcut(e, "mod+d")) {
         if (!selection.nodeId) return;
         e.preventDefault();
         handleDuplicate(selection.nodeId);
         return;
       }
 
-      if (e.key === "Delete" || e.key === "Backspace") {
+      if (matchesShortcut(e, "delete") || matchesShortcut(e, "backspace")) {
         if (selection.nodeId) {
           e.preventDefault();
           handleNodeDelete(selection.nodeId);
@@ -433,7 +432,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
         return;
       }
 
-      if (!mod && (e.key === "n" || e.key === "N")) {
+      if (matchesShortcut(e, "n")) {
         e.preventDefault();
         addNodeAtCenter();
       }
