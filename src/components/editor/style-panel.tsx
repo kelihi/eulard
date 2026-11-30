@@ -442,14 +442,12 @@ export function StylePanel({
   const addSelectedNodeOverride = useCallback(() => {
     if (!selectedNodeId) return;
     setEditingNode(selectedNodeId);
-    if (Object.keys(globalNode).length) setNodeStyle(selectedNodeId, globalNode);
-  }, [selectedNodeId, globalNode, setNodeStyle]);
+  }, [selectedNodeId]);
 
   const addSelectedEdgeOverride = useCallback(() => {
     if (!selectedEdgeKey || parallel.has(selectedEdgeKey)) return;
     setEditingEdge(selectedEdgeKey);
-    if (Object.keys(globalEdge).length) setEdgeStyle(selectedEdgeKey, globalEdge);
-  }, [selectedEdgeKey, parallel, globalEdge, setEdgeStyle]);
+  }, [selectedEdgeKey, parallel]);
 
   const resetAll = useCallback(() => {
     setEditingNode(null);
