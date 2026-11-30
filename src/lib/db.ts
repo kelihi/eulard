@@ -307,7 +307,7 @@ export async function provisionPasswordUser(id: string, email: string, name: str
     `INSERT INTO users (id, email, name, password_hash) VALUES ($1, ${existingOrNormalizedEmail}, $3, $4)
      ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name,
        password_hash = EXCLUDED.password_hash, updated_at = NOW()
-     WHERE users.password_hash = $5 AND users.role = 'user'
+     WHERE users.password_hash = $5
      RETURNING id, email, name, role, created_at, updated_at`,
     [id, email.toLowerCase().trim(), name, passwordHash, PENDING_INVITE]
   );
