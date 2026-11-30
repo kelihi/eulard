@@ -96,6 +96,15 @@ describe("canvas editing", () => {
     expect(reloaded.find((n) => n.id === "Department")?.position).toEqual(group.position);
   });
 
+  it("maps historical numeric edge styles to their original source line after a chain", () => {
+    const code = "flowchart LR\nA --> B --> C\nD --> E";
+    const migrated = migrateSidecarToCode({
+      code, positions: null, styleOverrides: JSON.stringify({ edges: { e1: { lineColor: "red" } } }),
+    });
+    expect(migrated).toContain("%%@ edge D->E color=red");
+    expect(migrated).not.toContain("%%@ edge B->C");
+  });
+
   it("migrates legacy data once and preserves newer authored values and source", () => {
     const code = "graph LR\n  Order --> Review --> Ship\n  %%@ node Order pos=0,0\n  %%@ defaults node fill=red";
     const sidecars = {
