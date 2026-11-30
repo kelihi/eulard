@@ -155,7 +155,16 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
     visibleNodes.current = next.nodes.map((node) => ({ ...node, selected: selectedNodes.has(node.id) }));
     setNodes(visibleNodes.current);
     setEdges((previous) => {
-      const selectedEdges = new Set(previous.filter((edge) => edge.selected).map((edge) => edge.id));
+      // Parser IDs follow source lines. Serializing a chain can reassign one
+      // of those IDs to a completely different connection.
+      const selected = previous.filter((edge) => edge.selected);
+      const matches = (a: Edge, b: Edge) => a.source === b.source && a.target === b.target;
+      const selectedEdges = new Set<string>();
+      for (const edge of selected) {
+        const before = previous.filter((item) => matches(item, edge));
+        const after = next.edges.filter((item) => matches(item, edge));
+        if (before.length === after.length) selectedEdges.add(after[before.indexOf(edge)].id);
+      }
       return next.edges.map((edge) => ({
         ...edge,
         selected: selectedEdges.has(edge.id),
