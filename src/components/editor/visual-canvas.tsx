@@ -475,7 +475,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
   );
 
   return (
-    <div className="h-full w-full relative" data-export-canvas={code}>
+    <div className="h-full w-full relative" data-export-canvas={code} onDoubleClickCapture={onPaneDoubleClick}>
       <CanvasToolbar
         onAddNode={(shape) => {
           if (isLocked) return;
@@ -511,7 +511,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
         onConnect={onConnect}
         onNodeContextMenu={onNodeContextMenu}
         onPaneClick={onPaneClick}
-        onDoubleClick={onPaneDoubleClick}
+        zoomOnDoubleClick={false}
         onSelectionChange={onSelectionChange}
         nodeTypes={customNodeTypes}
         edgeTypes={customEdgeTypes}
