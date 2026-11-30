@@ -17,6 +17,7 @@ const MAX_HISTORY = 50;
 
 interface DiagramStore {
   diagram: DiagramState | null;
+  documentLoad: number;
   diagrams: DiagramListItem[];
   folders: Folder[];
   sharedFolders: Folder[];
@@ -165,6 +166,7 @@ function upsertDefaultsAnnotation(
 
 export const useDiagramStore = create<DiagramStore>((set, get) => ({
   diagram: null,
+  documentLoad: 0,
   diagrams: [],
   folders: [],
   sharedFolders: [],
@@ -389,6 +391,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
 
     set({
       diagram,
+      documentLoad: load,
       isDirty: !!draft,
       saveError: draft ? draft.saveError ?? "Recovered an unsaved draft. Review it and save." : null,
       syncState: "idle",
