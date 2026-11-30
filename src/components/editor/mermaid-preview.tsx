@@ -122,7 +122,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
         `marker path:not([stroke]), .arrowheadPath:not([stroke]) { stroke: ${color} !important }`
       );
     }
-    if (gEdge.lineThickness) {
+    if (gEdge.lineThickness != null) {
       rules.push(`[data-default-width] { stroke-width: ${sanitizeCssValue(String(gEdge.lineThickness))}px !important }`);
     }
 
@@ -172,24 +172,26 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
 
   // Per-edge overrides
   if (styles.edges) {
+    const paths = Array.from(svgEl.querySelectorAll<SVGPathElement>("path.flowchart-link[id]"));
     for (const [edgeKey, es] of Object.entries(styles.edges)) {
-      // edgeKey may be "source->target" (canonical, from code annotations) or
-      // a legacy internal id like "e0" (from older sidecar JSON). Translate
-      // "source->target" to mermaid's SVG id prefix `L_<source>_<target>`.
-      const isCodeKey = edgeKey.includes("->");
-      const safeEdgeId = isCodeKey
-        ? `L_${sanitizeCssSelector(edgeKey.replace("->", "_"))}`
-        : sanitizeCssSelector(edgeKey);
+      // Mermaid puts the ID on the path and on the label's data-id. Match the
+      // complete endpoint pair before its numeric suffix, and skip parallel pairs.
+      const matches = paths.filter(path => edgeKey.includes("->")
+        ? path.id.replace(/_\d+$/, "") === "L_" + edgeKey.replace("->", "_")
+        : path.id === edgeKey);
+      if (matches.length !== 1) continue;
+      const id = matches[0].id;
+      if (!/^[\w-]+$/.test(id)) continue;
       const pathRules: string[] = [];
       const labelRules: string[] = [];
 
       if (es.lineColor)
         pathRules.push(`stroke: ${sanitizeCssValue(es.lineColor)} !important`);
-      if (es.lineThickness)
+      if (es.lineThickness != null)
         pathRules.push(`stroke-width: ${sanitizeCssValue(String(es.lineThickness))}px !important`);
       if (pathRules.length > 0) {
         rules.push(
-          `g[id*="${safeEdgeId}"] path { ${pathRules.join("; ")} }`
+          `path[id="${id}"] { ${pathRules.join("; ")} }`
         );
       }
 
@@ -201,7 +203,7 @@ export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): v
         labelRules.push(`color: ${sanitizeCssValue(es.fontColor)} !important; fill: ${sanitizeCssValue(es.fontColor)} !important`);
       if (labelRules.length > 0) {
         rules.push(
-          `g[id*="${safeEdgeId}"] .edgeLabel span { ${labelRules.join("; ")} }`
+          `.edgeLabel [data-id="${id}"] span { ${labelRules.join("; ")} }`
         );
       }
     }

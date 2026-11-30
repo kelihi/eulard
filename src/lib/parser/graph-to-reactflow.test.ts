@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { graphToReactFlow } from "./graph-to-reactflow";
 import { mermaidToGraph } from "./mermaid-to-graph";
+import { graphToMermaid } from "./graph-to-mermaid";
 import type { FlowchartGraph } from "@/types/graph";
 
 describe("graphToReactFlow", () => {
+  it("preserves an ambiguous endpoint annotation as source and paints the indexed links independently", () => {
+    const ambiguous = "  %%@ edge A->B color=red width=8";
+    const graph = mermaidToGraph(["flowchart LR", "A --> B", "A --> B", ambiguous,
+      "linkStyle 0 stroke:teal", "linkStyle 1 stroke:purple"].join("\n"))!;
+    expect(graphToReactFlow(graph).edges.map(edge => edge.style)).toEqual([
+      { stroke: "teal" }, { stroke: "purple" },
+    ]);
+    expect(graphToMermaid(graph).split("\n").filter(line => line.includes("%%@ edge A->B"))).toEqual([ambiguous]);
+  });
   it("paints native selectors on their chain and parallel edges above annotation defaults", () => {
     const graph = mermaidToGraph([
       "flowchart LR", "A --> B --> C", "A -->|retry| B", "C --> D",

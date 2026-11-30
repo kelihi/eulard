@@ -2,6 +2,14 @@
 
 All notable changes to Eulard will be documented in this file.
 
+## v0.1.3 — 2026-11-30
+
+### Bug Fixes
+
+- preserve explicit zero line width in styles and serialization (a7b69e0)
+- open object style controls without writing inherited paint (e9da633)
+- retain ambiguous endpoint annotations without styling a parallel link (b3cde03)
+
 ## v0.1.2 — 2026-11-30
 
 ### Bug Fixes

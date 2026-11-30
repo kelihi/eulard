@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { applyRemoveEdges, applyRemoveNodes } from "../graph-operations";
 import { graphToMermaid } from "./graph-to-mermaid";
 import { mermaidToGraph } from "./mermaid-to-graph";
+import { graphToReactFlow } from "./graph-to-reactflow";
 
 const source = [
   "flowchart LR",
@@ -37,4 +38,13 @@ it("drops only the deleted targets from native directives on explicit and implic
     "  linkStyle default stroke:gray;",
     "  linkStyle 0 interpolate basis stroke:red;",
   ]);
+});
+
+it("keeps previously ambiguous paint inactive when one parallel link survives", () => {
+  const graph = mermaidToGraph("flowchart LR\nA --> B\nA -->|retry| B\n%%@ edge A->B width=7 color=red\nlinkStyle 1 stroke:purple,stroke-width:3px")!;
+  const edited = graphToMermaid({ ...graph, edges: graph.edges.slice(1) });
+  expect(edited).toContain("%% %%@ edge A->B width=7 color=red");
+  const reloaded = mermaidToGraph(edited)!;
+  expect(graphToReactFlow(reloaded).edges[0].style).toEqual({ stroke: "purple", strokeWidth: 3 });
+  expect(graphToMermaid(reloaded)).toBe(edited);
 });

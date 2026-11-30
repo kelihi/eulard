@@ -23,6 +23,17 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("opening a unique link's controls with defaults preserves its native paint and source", () => {
+  const code = source + "\n%%@ defaults edge lineColor=red lineWidth=2\nlinkStyle 0 stroke:blue,stroke-width:5px";
+  useDiagramStore.setState({ diagram: { ...store().diagram!, code } });
+  render(<StylePanel selectedEdgeId="e0" />);
+  fireEvent.click(screen.getByRole("button", { name: "Object Overrides" }));
+  fireEvent.click(screen.getByRole("button", { name: '+ Style edge "A → B"' }));
+  expect(store().diagram?.code).toBe(code);
+  expect(store().isDirty).toBe(false);
+  expect(screen.getByTitle("Remove style override")).toBeTruthy();
+});
+
 it.each([
   { kind: "node", selection: { selectedNodeId: "A" }, add: '+ Style "A"', field: "Border" },
   { kind: "edge", selection: { selectedEdgeId: "e0" }, add: '+ Style edge "A → B"', field: "Line Color" },

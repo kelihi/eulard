@@ -20,6 +20,16 @@ it("targets only missing native properties with preview defaults", () => {
 });
 
 describe("stylesFromCodeAndSidecar", () => {
+  it("targets the path of a unique hidden link while ignoring ambiguous endpoint overrides", () => {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.innerHTML = ["L_A_B_0", "L_A_B_2", "L_B_C_3", "L_B_CD_4"].map(id =>
+      `<path id="${id}" class="flowchart-link"/>`).join("");
+    applyStylesToSvg(svg, { edges: { "A->B": { lineColor: "red" }, "B->C": { lineThickness: 0 } } });
+    const rules = svg.querySelector("style")!.textContent!;
+    expect(rules).not.toContain("red");
+    expect(rules).toContain("stroke-width: 0px !important");
+    expect(Array.from(svg.querySelectorAll(rules.split("{")[0]), path => path.id)).toEqual(["L_B_C_3"]);
+  });
   it("keeps code annotations authoritative over legacy sidecar styles", () => {
     const code = `flowchart TB
     A[Start]

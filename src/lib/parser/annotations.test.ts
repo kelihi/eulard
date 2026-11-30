@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseAnnotations, stylesFromCode, upsertDefaultsAnnotation } from "./annotations";
+import { parseAnnotations, serializeAnnotation, stylesFromCode, upsertDefaultsAnnotation } from "./annotations";
 
 describe("parseAnnotations — happy path", () => {
   it("parses a node directive with pos and size", () => {
@@ -107,7 +107,6 @@ describe("parseAnnotations — error handling", () => {
   });
 });
 
-import { serializeAnnotation } from "./annotations";
 
 describe("serializeAnnotation — round trip", () => {
   it("serializes a node annotation back to its source form", () => {
@@ -208,5 +207,16 @@ describe("editing defaults in authored Mermaid", () => {
     const edit = upsertDefaultsAnnotation(repeated, "edge", { lineColor: "rgb(1, 2, 3)", lineThickness: 4 });
     expect(stylesFromCode(edit).globalEdge).toEqual({ lineColor: "rgb(1, 2, 3)", lineThickness: 4 });
     expect(upsertDefaultsAnnotation(edit, "edge", {})).toBe(source);
+  });
+
+  it("sets, preserves, serializes and clears a zero line width", () => {
+    const source = "flowchart LR\nA --> B";
+    const hidden = upsertDefaultsAnnotation(source, "edge", { lineThickness: 0 });
+    const edited = upsertDefaultsAnnotation(hidden, "edge", { lineThickness: 0, lineColor: "blue" });
+    expect(stylesFromCode(edited).globalEdge).toEqual({ lineThickness: 0, lineColor: "blue" });
+    expect(upsertDefaultsAnnotation(edited, "edge", {})).toBe(source);
+    for (const line of ["%%@ defaults edge lineWidth=0", "%%@ edge A->B width=0"]) {
+      expect(serializeAnnotation(parseAnnotations(line).annotations[0])).toBe(line);
+    }
   });
 });
