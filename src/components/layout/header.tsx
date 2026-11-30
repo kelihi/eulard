@@ -59,7 +59,7 @@ export function Header({ onToggleChat, chatOpen, onToggleSidebar, sidebarOpen, o
 
   return (
     <>
-      <div className="h-12 px-4 flex items-center gap-3 border-b border-[var(--border)] bg-[var(--background)]/80 backdrop-blur-md shrink-0">
+      <div className="relative z-20 h-12 px-4 flex items-center gap-3 border-b border-[var(--border)] bg-[var(--background)]/80 backdrop-blur-md shrink-0">
         {/* Sidebar toggle */}
         <button
           onClick={onToggleSidebar}
