@@ -37,4 +37,4 @@ Each content change saves its previous title, code and legacy visual fields in t
 
 **Local integration test.** With the server running, set both connection variables above plus `EULARD_TEST_VIEWER_KEY` for a second synthetic user. Run `node scripts/test-mcp.mjs`. The test creates, shares, edits and deletes a local fixture.
 
-**Rollout.** Apply `psql -v ON_ERROR_STOP=1 -f src/lib/schema/diagram-recovery.sql` to the target Eulard database before routing writes to this app version. Local database initialization also creates the table. Existing diagram rows need no backfill.
+**Rollout.** On an existing installation, the first diagram update or owner recovery read creates the recovery table automatically using the application's database role. Concurrent app instances coordinate in PostgreSQL. Fresh installations also create it during initialization. The app role needs permission to create the table and its sequence in the app schema. Existing diagrams need no backfill.

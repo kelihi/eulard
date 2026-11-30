@@ -238,7 +238,7 @@ export async function initializeDatabase(): Promise<void> {
   `);
   await query("CREATE INDEX IF NOT EXISTS idx_diagram_versions_diagram ON diagram_versions(diagram_id)");
   await query("CREATE INDEX IF NOT EXISTS idx_diagram_versions_diagram_id ON diagram_versions(diagram_id, id ASC)");
-  await query(await readFile(path.join(process.cwd(), "src/lib/schema/diagram-recovery.sql"), "utf8"));
+  await ensureRecoverySchema();
 }
 
 // --- Users ---
@@ -548,6 +548,7 @@ export async function updateDiagram(
   user: { id: string; email: string },
   baseRevision?: string
 ) {
+  await ensureRecoverySchema();
   return inTransaction(async client => {
     const { rows: [row] } = await client.query<DiagramRow>(
       `SELECT ${diagramColumns} FROM diagrams WHERE id = $1 FOR UPDATE`, [id]
@@ -605,6 +606,7 @@ async function inTransaction<T>(operation: (client: pg.PoolClient) => Promise<T>
 }
 
 export async function readDiagramRecovery(diagramId: string, ownerId: string, recoveryId: string | null) {
+  await ensureRecoverySchema();
   // Check both current ownership and ownership when the content was captured.
   const columns = recoveryId ? "r.id, r.content" : 'r.id, r.created_at AS "createdAt"';
   return query(
@@ -613,6 +615,25 @@ export async function readDiagramRecovery(diagramId: string, ownerId: string, re
      ${recoveryId ? "AND r.id = $3" : ""} ORDER BY r.id DESC LIMIT 20`,
     recoveryId ? [diagramId, ownerId, recoveryId] : [diagramId, ownerId]
   );
+}
+
+let recoverySchemaReady: Promise<void> | undefined;
+
+function ensureRecoverySchema(): Promise<void> {
+  // Finish DDL before any diagram row locks. Each instance checks once, and
+  // the database serializes first-time creation across Cloud Run instances.
+  recoverySchemaReady ??= inTransaction(async client => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('eulard:diagram_recovery'))");
+    const { rows: [row] } = await client.query("SELECT to_regclass('diagram_recovery') AS existing");
+    if (!row.existing) {
+      const ddl = await readFile(path.join(process.cwd(), "src/lib/schema/diagram-recovery.sql"), "utf8");
+      await client.query(ddl);
+    }
+  }).catch(err => {
+    recoverySchemaReady = undefined;
+    throw err;
+  });
+  return recoverySchemaReady;
 }
 
 export async function deleteDiagram(id: string) {
