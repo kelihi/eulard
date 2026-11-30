@@ -377,11 +377,12 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
   },
 
   moveDiagram: async (diagramId: string, folderId: string | null) => {
-    await fetch(`/api/diagrams/${diagramId}`, {
+    const response = await fetch(`/api/diagrams/${diagramId}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ folderId }),
     });
+    if (!response.ok) return;
     const { diagram } = get();
     if (diagram?.id === diagramId) {
       set({ diagram: { ...diagram, folderId } });

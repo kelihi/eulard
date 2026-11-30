@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { X, UserPlus, Trash2, Building2, Copy, Check } from "lucide-react";
+import { X, UserPlus, Trash2, Building2 } from "lucide-react";
 
 interface Share {
   id: string;
@@ -33,8 +33,6 @@ export function ShareModal({ open, onClose, diagramId, isOwner }: ShareModalProp
   const [permission, setPermission] = useState<"view" | "edit">("view");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [inviteInfo, setInviteInfo] = useState<{ email: string; password: string } | null>(null);
-  const [copiedPassword, setCopiedPassword] = useState(false);
   const [savingOrgShared, setSavingOrgShared] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -57,7 +55,6 @@ export function ShareModal({ open, onClose, diagramId, isOwner }: ShareModalProp
       loadShares();
       setEmail("");
       setMessage(null);
-      setInviteInfo(null);
       setSuggestions([]);
       setShowSuggestions(false);
     }
@@ -97,7 +94,6 @@ export function ShareModal({ open, onClose, diagramId, isOwner }: ShareModalProp
 
   const handleEmailChange = (value: string) => {
     setEmail(value);
-    setInviteInfo(null);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
       searchUsers(value);
@@ -132,7 +128,6 @@ export function ShareModal({ open, onClose, diagramId, isOwner }: ShareModalProp
 
     setSaving(true);
     setMessage(null);
-    setInviteInfo(null);
 
     try {
       const res = await fetch("/api/shares", {
@@ -143,14 +138,7 @@ export function ShareModal({ open, onClose, diagramId, isOwner }: ShareModalProp
 
       if (res.ok) {
         const data = await res.json();
-        if (data.invited && data.guestPassword) {
-          setInviteInfo({ email: email.trim(), password: data.guestPassword });
-          setMessage(`Invited ${email.trim()} as a new guest user and shared.`);
-        } else if (data.invited) {
-          setMessage(`Invited ${email.trim()} (org user) and shared.`);
-        } else {
-          setMessage("Shared successfully!");
-        }
+        setMessage(data.signInHint ? `Shared. ${data.signInHint}` : "Shared successfully!");
         setEmail("");
         setSuggestions([]);
         setShowSuggestions(false);
@@ -197,14 +185,6 @@ export function ShareModal({ open, onClose, diagramId, isOwner }: ShareModalProp
       // ignore
     }
     setSavingOrgShared(false);
-  };
-
-  const copyGuestPassword = async () => {
-    if (inviteInfo?.password) {
-      await navigator.clipboard.writeText(inviteInfo.password);
-      setCopiedPassword(true);
-      setTimeout(() => setCopiedPassword(false), 2000);
-    }
   };
 
   if (!open) return null;
@@ -311,35 +291,7 @@ export function ShareModal({ open, onClose, diagramId, isOwner }: ShareModalProp
                   </button>
                 </form>
 
-                {/* Invite credentials */}
-                {inviteInfo?.password && (
-                  <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg">
-                    <p className="text-xs font-medium text-amber-600 mb-2">
-                      Guest credentials for {inviteInfo.email}
-                    </p>
-                    <p className="text-xs text-[var(--muted-foreground)] mb-1">
-                      Share these one-time credentials with the user:
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <code className="flex-1 text-xs font-mono bg-[var(--background)] px-2 py-1 rounded border border-[var(--border)] select-all">
-                        {inviteInfo.password}
-                      </code>
-                      <button
-                        onClick={copyGuestPassword}
-                        className="p-1 rounded hover:bg-[var(--muted)] transition-colors"
-                        title="Copy password"
-                      >
-                        {copiedPassword ? (
-                          <Check className="w-3.5 h-3.5 text-green-600" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {message && !inviteInfo?.password && (
+                {message && (
                   <p className="text-xs text-[var(--muted-foreground)]">{message}</p>
                 )}
 
