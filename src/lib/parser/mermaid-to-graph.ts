@@ -64,8 +64,6 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
     if (line === "end") {
       const completed = subgraphStack.pop();
       if (!completed) return null;
-      // An empty group's independent position isn't represented by node annotations.
-      if (!completed.nodeIds.length && !subgraphs.some((sg) => sg.parentSubgraph === completed.id)) return null;
       subgraphs.push({
         id: completed.id,
         label: completed.label,
@@ -142,6 +140,9 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
         kind: "edge", source: ann.source, target: ann.target, extra: ann.extra,
       }));
     } else {
+      if (ann.kind === "node" && ann.position && groupIds.has(ann.id)) {
+        subgraphs.find((group) => group.id === ann.id)!.position = ann.position;
+      }
       passthrough.push(raw);
     }
   }

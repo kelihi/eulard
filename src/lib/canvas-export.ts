@@ -13,7 +13,7 @@ function svgElement<K extends keyof SVGElementTagNameMap>(
  * Screen rectangles must be mapped back through React Flow's pan and zoom. */
 export function canvasSvg(root: HTMLElement): SVGSVGElement {
   const viewport = root.querySelector<HTMLElement>(".react-flow__viewport");
-  if (!viewport || !viewport.querySelector("[data-export-node-label]")) {
+  if (!viewport || !viewport.querySelector("[data-export-node-label], [data-export-group]")) {
     throw new Error("Wait for the canvas to render before exporting.");
   }
   const origin = viewport.getBoundingClientRect();

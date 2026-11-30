@@ -83,6 +83,19 @@ describe("canvas editing", () => {
     expect(graphToMermaid(graph)).toContain("class B urgent");
   });
 
+  it("keeps a group editable and movable after its last child is deleted", () => {
+    const graph = mermaidToGraph("flowchart TB\nsubgraph Department\nOnly\nend\nOutside")!;
+    graph.nodes = graph.nodes.filter((node) => node.id !== "Only");
+    const code = graphToMermaid(graph);
+    const nodes = graphToReactFlow(mermaidToGraph(code)!).nodes;
+    const group = nodes.find((n) => n.id === "Department")!;
+    expect(group.data.empty).toBe(true);
+    group.position = { x: 80, y: 120 };
+    const edited = writeCanvasGeometry(code, nodes, new Set());
+    const reloaded = graphToReactFlow(mermaidToGraph(edited)!).nodes;
+    expect(reloaded.find((n) => n.id === "Department")?.position).toEqual(group.position);
+  });
+
   it("migrates legacy data once and preserves newer authored values and source", () => {
     const code = "graph LR\n  Order --> Review --> Ship\n  %%@ node Order pos=0,0\n  %%@ defaults node fill=red";
     const sidecars = {

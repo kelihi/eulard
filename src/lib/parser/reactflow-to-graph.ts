@@ -15,7 +15,7 @@ export function writeCanvasGeometry(code: string, nodes: Node[], resizedIds: Set
   });
   const byId = new Map(nodes.map((node) => [node.id, node]));
   for (const node of nodes) {
-    if (node.type === "subgraph") continue;
+    if (node.type === "subgraph" && !node.data.empty) continue;
     const position = { ...node.position };
     let parentId = node.parentId;
     while (parentId) {

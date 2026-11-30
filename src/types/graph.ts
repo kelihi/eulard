@@ -43,6 +43,8 @@ export interface GraphSubgraph {
   label: string;
   nodeIds: string[];
   parentSubgraph?: string;
+  /** Empty groups have no child geometry from which to derive their bounds. */
+  position?: { x: number; y: number };
 }
 
 export interface FlowchartGraph {
