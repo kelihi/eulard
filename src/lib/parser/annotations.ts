@@ -248,10 +248,10 @@ function serializeNodeAnnotation(ann: NodeAnnotation): string {
   const parts: string[] = ["%%@", "node", ann.id];
   if (ann.position) parts.push(`pos=${ann.position.x},${ann.position.y}`);
   if (ann.size) parts.push(`size=${ann.size.width}x${ann.size.height}`);
-  if (ann.shape) parts.push(`shape=${ann.shape}`);
-  if (ann.style?.backgroundColor) parts.push(`fill=${ann.style.backgroundColor}`);
-  if (ann.style?.borderColor) parts.push(`stroke=${ann.style.borderColor}`);
-  if (ann.style?.fontColor) parts.push(`color=${ann.style.fontColor}`);
+  if (ann.shape) parts.push(`shape=${quoteIfNeeded(ann.shape)}`);
+  if (ann.style?.backgroundColor) parts.push(`fill=${quoteIfNeeded(ann.style.backgroundColor)}`);
+  if (ann.style?.borderColor) parts.push(`stroke=${quoteIfNeeded(ann.style.borderColor)}`);
+  if (ann.style?.fontColor) parts.push(`color=${quoteIfNeeded(ann.style.fontColor)}`);
   if (ann.style?.fontFamily) parts.push(`font=${quoteIfNeeded(ann.style.fontFamily)}`);
   if (ann.style?.fontSize) parts.push(`fontSize=${ann.style.fontSize}`);
   for (const [k, v] of Object.entries(ann.extra ?? {})) parts.push(`${k}=${quoteIfNeeded(v)}`);
@@ -260,11 +260,11 @@ function serializeNodeAnnotation(ann: NodeAnnotation): string {
 
 function serializeEdgeAnnotation(ann: EdgeAnnotation): string {
   const parts: string[] = ["%%@", "edge", `${ann.source}->${ann.target}`];
-  if (ann.style?.lineColor) parts.push(`color=${ann.style.lineColor}`);
+  if (ann.style?.lineColor) parts.push(`color=${quoteIfNeeded(ann.style.lineColor)}`);
   if (ann.style?.lineThickness) parts.push(`width=${ann.style.lineThickness}`);
   if (ann.style?.fontFamily) parts.push(`font=${quoteIfNeeded(ann.style.fontFamily)}`);
   if (ann.style?.fontSize) parts.push(`fontSize=${ann.style.fontSize}`);
-  if (ann.style?.fontColor) parts.push(`fontColor=${ann.style.fontColor}`);
+  if (ann.style?.fontColor) parts.push(`fontColor=${quoteIfNeeded(ann.style.fontColor)}`);
   for (const [k, v] of Object.entries(ann.extra ?? {})) parts.push(`${k}=${quoteIfNeeded(v)}`);
   return parts.join(" ");
 }
@@ -274,10 +274,10 @@ function serializeDefaultsAnnotation(ann: DefaultsAnnotation): string {
   const style = ann.style as NodeStyleOverride & EdgeStyleOverride;
   if (style.fontFamily) parts.push(`font=${quoteIfNeeded(style.fontFamily)}`);
   if (style.fontSize) parts.push(`size=${style.fontSize}`);
-  if (style.fontColor) parts.push(`color=${style.fontColor}`);
-  if (ann.scope === "node" && style.backgroundColor) parts.push(`fill=${style.backgroundColor}`);
-  if (ann.scope === "node" && style.borderColor) parts.push(`stroke=${style.borderColor}`);
-  if (ann.scope === "edge" && style.lineColor) parts.push(`lineColor=${style.lineColor}`);
+  if (style.fontColor) parts.push(`color=${quoteIfNeeded(style.fontColor)}`);
+  if (ann.scope === "node" && style.backgroundColor) parts.push(`fill=${quoteIfNeeded(style.backgroundColor)}`);
+  if (ann.scope === "node" && style.borderColor) parts.push(`stroke=${quoteIfNeeded(style.borderColor)}`);
+  if (ann.scope === "edge" && style.lineColor) parts.push(`lineColor=${quoteIfNeeded(style.lineColor)}`);
   if (ann.scope === "edge" && style.lineThickness) parts.push(`lineWidth=${style.lineThickness}`);
   for (const [k, v] of Object.entries(ann.extra ?? {})) parts.push(`${k}=${quoteIfNeeded(v)}`);
   return parts.join(" ");
