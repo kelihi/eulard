@@ -1,8 +1,48 @@
 import { describe, expect, it } from "vitest";
 import { graphToReactFlow } from "./graph-to-reactflow";
+import { mermaidToGraph } from "./mermaid-to-graph";
 import type { FlowchartGraph } from "@/types/graph";
 
 describe("graphToReactFlow", () => {
+  it("paints native selectors on their chain and parallel edges above annotation defaults", () => {
+    const graph = mermaidToGraph([
+      "flowchart LR", "A --> B --> C", "A -->|retry| B", "C --> D",
+      "%%@ defaults edge lineColor=gray lineWidth=2",
+      "linkStyle 1,2 interpolate basis stroke:purple,stroke-width:4.5px;",
+      "linkStyle default stroke:green;",
+      "linkStyle 3 stroke-width:0;",
+    ].join("\n"))!;
+    const { edges } = graphToReactFlow(graph);
+    expect(edges.map((e) => [e.style?.stroke, e.style?.strokeWidth])).toEqual([
+      ["green", 2], ["purple", 4.5], ["purple", 4.5], ["green", 0],
+    ]);
+    expect(edges[2].markerEnd).toMatchObject({ color: "purple" });
+    expect(graph.edges[2].style).toBeUndefined();
+  });
+
+  it("ignores unsupported native paints and widths and honors later replacement declarations", () => {
+    const graph = mermaidToGraph([
+      "flowchart TB", "A --> B", "B --> C", "%%@ defaults edge lineColor=gray lineWidth=2",
+      "linkStyle 0,1 stroke:red,stroke-width:5px", "linkStyle 0 stroke:url(#paint),stroke-width:calc(3px)",
+      "linkStyle 1 stroke:rgb(10 20 30),color:red",
+    ].join("\n"))!;
+    expect(graphToReactFlow(graph).edges.map((e) => e.style)).toEqual([
+      { stroke: "gray", strokeWidth: 2 }, { stroke: "rgb(10 20 30)", strokeWidth: 2 },
+    ]);
+  });
+
+  it("respects native CSS priority per property before resolving link specificity", () => {
+    const graph = mermaidToGraph([
+      "flowchart LR", "A --> B --> C",
+      "linkStyle default stroke-width:7px !important,stroke:teal",
+      "linkStyle 0 stroke-width:2px,stroke:blue !important,stroke:gray",
+      "linkStyle 1 stroke-width:4px !important",
+    ].join("\n"))!;
+    expect(graphToReactFlow(graph).edges.map((e) => e.style)).toEqual([
+      { stroke: "blue", strokeWidth: 7 }, { stroke: "teal", strokeWidth: 4 },
+    ]);
+  });
+
   it("layers global defaults beneath per-node and per-edge styles", () => {
     const graph: FlowchartGraph = {
       diagramType: "flowchart",

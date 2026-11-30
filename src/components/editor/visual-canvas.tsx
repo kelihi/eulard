@@ -18,6 +18,8 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useDiagramStore } from "@/stores/diagram-store";
+import { matchesShortcut } from "@/hooks/use-keyboard-shortcuts";
+import { parallelEdgeKeys } from "@/lib/graph-operations";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
 import { graphToReactFlow } from "@/lib/parser/graph-to-reactflow";
 import { graphToMermaid } from "@/lib/parser/graph-to-mermaid";
@@ -104,6 +106,9 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
   const { screenToFlowPosition, getInternalNode } = useReactFlow();
 
   const isLocked = syncState === "ai-streaming";
+  const parallel = useMemo(() => parallelEdgeKeys(graph.edges), [graph]);
+  const selectedIndex = graph.edges.findIndex((edge) => edge.id === selection.edgeId);
+  const selectedEdge = graph.edges[selectedIndex];
 
   // Sync code back to store from graph
   const syncGraphToCode = useCallback(
@@ -404,7 +409,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
   // Keyboard shortcuts: Delete/Backspace, Cmd/Ctrl+D, N
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (isLocked) return;
+      if (isLocked || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
       const isEditable =
@@ -413,16 +418,14 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
         target?.isContentEditable === true;
       if (isEditable) return;
 
-      const mod = e.metaKey || e.ctrlKey;
-
-      if (mod && (e.key === "d" || e.key === "D")) {
+      if (matchesShortcut(e, "mod+d")) {
         if (!selection.nodeId) return;
         e.preventDefault();
         handleDuplicate(selection.nodeId);
         return;
       }
 
-      if (e.key === "Delete" || e.key === "Backspace") {
+      if (matchesShortcut(e, "delete") || matchesShortcut(e, "backspace")) {
         if (selection.nodeId) {
           e.preventDefault();
           handleNodeDelete(selection.nodeId);
@@ -433,7 +436,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
         return;
       }
 
-      if (!mod && (e.key === "n" || e.key === "N")) {
+      if (matchesShortcut(e, "n")) {
         e.preventDefault();
         addNodeAtCenter();
       }
@@ -510,6 +513,14 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         onNodeContextMenu={onNodeContextMenu}
+        onEdgeContextMenu={(event, edge) => {
+          if (isLocked || !parallel.has(`${edge.source}->${edge.target}`)) return;
+          event.preventDefault();
+          setContextMenu(null);
+          onNodesChange(visibleNodes.current.filter((node) => node.selected)
+            .map((node) => ({ type: "select", id: node.id, selected: false })));
+          setEdges((current) => current.map((item) => ({ ...item, selected: item.id === edge.id })));
+        }}
         onPaneClick={onPaneClick}
         zoomOnDoubleClick={false}
         onSelectionChange={onSelectionChange}
@@ -530,6 +541,11 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
           maskColor="rgba(0,0,0,0.1)"
         />
       </ReactFlow>
+      {selectedEdge && parallel.has(`${selectedEdge.source}->${selectedEdge.target}`) && (
+        <p role="status" className="pointer-events-none absolute bottom-2 left-1/2 z-10 -translate-x-1/2 rounded bg-[var(--background)] px-2 py-1 text-xs shadow">
+          These connections share endpoints. Use <code>linkStyle {selectedIndex}</code> in the code editor to style this connection.
+        </p>
+      )}
       {contextMenu && !isLocked && (
         <NodeContextMenu
           nodeId={contextMenu.nodeId}

@@ -5,6 +5,7 @@ interface AnthropicModel {
   id: string;
   display_name?: string;
   created_at?: string;
+  lifecycle?: "active" | "deprecated" | "retired";
 }
 
 export interface ModelOption {
@@ -34,19 +35,20 @@ export function getAnthropicApiKey(): string | null {
   return process.env.ANTHROPIC_API_KEY || null;
 }
 
+function fetchModelInfo(path: string, apiKey: string) {
+  return fetch(`https://api.anthropic.com/v1/models${path}`, {
+    headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+}
+
 async function fetchAnthropicModels(): Promise<ModelOption[]> {
   const apiKey = getAnthropicApiKey();
   if (!apiKey) {
     return FALLBACK_MODELS;
   }
 
-  const response = await fetch("https://api.anthropic.com/v1/models?limit=1000", {
-    headers: {
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
+  const response = await fetchModelInfo("?limit=1000", apiKey);
 
   if (!response.ok) {
     throw new Error(`Anthropic models API returned ${response.status}`);
@@ -54,7 +56,7 @@ async function fetchAnthropicModels(): Promise<ModelOption[]> {
 
   const json = (await response.json()) as { data?: AnthropicModel[] };
   const models = (json.data || [])
-    .filter((m) => m.type === "model" && m.id)
+    .filter((m) => m.type === "model" && m.id && m.lifecycle !== "retired")
     .sort((a, b) => {
       const da = a.created_at ? new Date(a.created_at).getTime() : 0;
       const db = b.created_at ? new Date(b.created_at).getTime() : 0;
@@ -131,13 +133,24 @@ export async function resolveModelId(clientModel?: string | null): Promise<strin
   ]);
 
   const availableIds = new Set(availableModels.map((m) => m.id));
-
-  if (clientModel && (availableIds.has(clientModel) || isKnownClaudeModelId(clientModel))) {
-    return clientModel;
-  }
-
-  if (adminModel && (availableIds.has(adminModel) || isKnownClaudeModelId(adminModel))) {
-    return adminModel;
+  const apiKey = getAnthropicApiKey();
+  for (const id of new Set([clientModel, adminModel])) {
+    if (!id) continue;
+    if (availableIds.has(id)) return id;
+    // Without a catalog, a configured model may be newer than the bundled list.
+    if (!isKnownClaudeModelId(id)) continue;
+    if (availableModels === FALLBACK_MODELS) return id;
+    // The list contains canonical IDs. The individual model endpoint also accepts aliases.
+    if (apiKey) {
+      try {
+        const response = await fetchModelInfo(`/${encodeURIComponent(id)}`, apiKey);
+        if (!response.ok) continue;
+        const model: AnthropicModel = await response.json();
+        if (model.type === "model" && model.id && model.lifecycle !== "retired") return model.id;
+      } catch {
+        // Try the next preference or the newest catalog entry when lookup fails.
+      }
+    }
   }
 
   return availableModels[0]?.id ?? FALLBACK_MODELS[0].id;

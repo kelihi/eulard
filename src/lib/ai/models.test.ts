@@ -61,7 +61,7 @@ describe("models", () => {
     expect(modelId).toBe("claude-opus-4-8");
   });
 
-  it("falls back to the admin model when the client model is invalid", async () => {
+  it("skips retired client and admin models when the catalog is available", async () => {
     const mockedFetch = vi.mocked(fetch);
     mockedFetch.mockResolvedValueOnce({
       ok: true,
@@ -72,9 +72,31 @@ describe("models", () => {
       }),
     } as unknown as Response);
 
+    await getAvailableModels(true);
     vi.mocked(getSetting).mockResolvedValueOnce("claude-opus-4-8");
+    expect(await resolveModelId("claude-retired")).toBe("claude-opus-4-8");
+    vi.mocked(getSetting).mockResolvedValueOnce("claude-retired");
+    expect(await resolveModelId()).toBe("claude-opus-4-8");
+  });
 
-    const modelId = await resolveModelId("not-a-real-model");
-    expect(modelId).toBe("claude-opus-4-8");
+  it("keeps a configured model when the catalog cannot be checked", async () => {
+    delete process.env.ANTHROPIC_API_KEY;
+    await getAvailableModels(true);
+    expect(await resolveModelId("claude-custom-latest")).toBe("claude-custom-latest");
+  });
+
+  it("resolves a saved alias through the model endpoint and skips a retired canonical model", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: [
+      { type: "model", id: "claude-newest" },
+      { type: "model", id: "claude-retired", lifecycle: "retired" },
+      { type: "model", id: "claude-pinned-20260101" },
+    ] }));
+    await getAvailableModels(true);
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ type: "model", id: "claude-retired", lifecycle: "retired" }))
+      .mockResolvedValueOnce(Response.json({ type: "model", id: "claude-pinned-20260101" }));
+    vi.mocked(getSetting).mockResolvedValueOnce("claude-pinned");
+    expect(await resolveModelId("claude-retired")).toBe("claude-pinned-20260101");
+    expect(vi.mocked(fetch).mock.lastCall?.[0]).toBe("https://api.anthropic.com/v1/models/claude-pinned");
   });
 });

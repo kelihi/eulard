@@ -56,6 +56,8 @@ export interface FlowchartGraph {
   edges: GraphEdge[];
   subgraphs: GraphSubgraph[];
   passthrough?: string[];
+  /** Original Mermaid edge order for numeric linkStyle selectors in passthrough. */
+  linkStyleEdgeOrder?: string[];
   globalNodeStyle?: NodeStyleOverride;
   globalEdgeStyle?: EdgeStyleOverride;
 }

@@ -163,6 +163,9 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
     edges,
     subgraphs,
     passthrough,
+    ...(passthrough.some((line) => /^\s*linkStyle\s+\d/.test(line))
+      ? { linkStyleEdgeOrder: edges.map((edge) => edge.id) }
+      : {}),
     globalNodeStyle,
     globalEdgeStyle,
   };

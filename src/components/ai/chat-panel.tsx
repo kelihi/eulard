@@ -6,6 +6,7 @@ import { useDiagramStore } from "@/stores/diagram-store";
 import { ChatMessage } from "./chat-message";
 import { downloadPng, downloadSvg, downloadMermaidCode } from "@/lib/export";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
+import { parseMermaidSource } from "@/lib/parser/parse-mermaid-source";
 import type { FlowchartGraph } from "@/types/graph";
 import { graphToMermaid } from "@/lib/parser/graph-to-mermaid";
 import { incrementalLayout } from "@/lib/parser/auto-layout";
@@ -775,7 +776,7 @@ async function handleToolCall(toolCall: { toolName: string; args: unknown }): Pr
     const args = replaceDiagramSchema.parse(toolCall.args);
     try {
       const mermaid = (await import("mermaid")).default;
-      await mermaid.parse(args.code);
+      await parseMermaidSource(mermaid, args.code);
       useDiagramStore.getState().setCode(args.code);
 
       // Warn if this was a flowchart — prefer granular tools

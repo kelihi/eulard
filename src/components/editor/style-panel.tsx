@@ -3,6 +3,7 @@
 import { useState, useCallback, useMemo } from "react";
 import { useDiagramStore } from "@/stores/diagram-store";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
+import { parallelEdgeKeys } from "@/lib/graph-operations";
 import { stylesFromCode } from "@/lib/parser/annotations";
 import type {
   NodeStyleOverride,
@@ -374,15 +375,23 @@ export function StylePanel({
       ) as Record<string, string>,
     };
   }, [diagramGraph]);
-  const selectedEdgeKey = useMemo(() => {
-    if (!selectedEdgeId || !diagramGraph) return null;
-    const edge = diagramGraph.edges.find((e) => e.id === selectedEdgeId);
-    return edge ? `${edge.source}->${edge.target}` : null;
-  }, [diagramGraph, selectedEdgeId]);
+  const parallel = useMemo(() => parallelEdgeKeys(diagramGraph?.edges ?? []), [diagramGraph]);
+  const selectedIndex = diagramGraph?.edges.findIndex((edge) => edge.id === selectedEdgeId) ?? -1;
+  const selectedEdge = diagramGraph?.edges[selectedIndex];
+  const selectedEdgeKey = selectedEdge && `${selectedEdge.source}->${selectedEdge.target}`;
   const globalNode = useMemo(() => styles.globalNode ?? {}, [styles.globalNode]);
   const globalEdge = useMemo(() => styles.globalEdge ?? {}, [styles.globalEdge]);
   const nodeOverrides = useMemo(() => styles.nodes ?? {}, [styles.nodes]);
   const edgeOverrides = useMemo(() => styles.edges ?? {}, [styles.edges]);
+
+  // An empty override has no annotation. Keep its controls mounted until a field
+  // is filled, including while the user clears a value to type a replacement.
+  const [editingNode, setEditingNode] = useState<string | null>(null);
+  const [editingEdge, setEditingEdge] = useState<string | null>(null);
+  const nodeRows = { ...nodeOverrides };
+  const edgeRows = { ...edgeOverrides };
+  if (editingNode && editingNode === selectedNodeId) nodeRows[editingNode] ??= {};
+  if (editingEdge && editingEdge === selectedEdgeKey) edgeRows[editingEdge] ??= {};
 
   const updateGlobalNode = useCallback(
     (patch: Partial<NodeStyleOverride>) => {
@@ -400,6 +409,7 @@ export function StylePanel({
 
   const updateNodeStyle = useCallback(
     (id: string, style: NodeStyleOverride) => {
+      setEditingNode(id);
       setNodeStyle(id, style);
     },
     [setNodeStyle]
@@ -407,6 +417,7 @@ export function StylePanel({
 
   const updateEdgeStyle = useCallback(
     (id: string, style: EdgeStyleOverride) => {
+      setEditingEdge(id);
       setEdgeStyle(id, style);
     },
     [setEdgeStyle]
@@ -414,35 +425,35 @@ export function StylePanel({
 
   const removeNodeOverride = useCallback(
     (id: string) => {
-      setNodeStyle(id, {});
+      if (editingNode === id) setEditingNode(null);
+      if (nodeOverrides[id]) setNodeStyle(id, {});
     },
-    [setNodeStyle]
+    [editingNode, nodeOverrides, setNodeStyle]
   );
 
   const removeEdgeOverride = useCallback(
     (id: string) => {
-      setEdgeStyle(id, {});
+      if (editingEdge === id) setEditingEdge(null);
+      if (edgeOverrides[id]) setEdgeStyle(id, {});
     },
-    [setEdgeStyle]
+    [editingEdge, edgeOverrides, setEdgeStyle]
   );
 
   const addSelectedNodeOverride = useCallback(() => {
     if (!selectedNodeId) return;
-    setNodeStyle(selectedNodeId, {
-      ...globalNode,
-      ...(nodeOverrides[selectedNodeId] ?? {}),
-    });
-  }, [selectedNodeId, globalNode, nodeOverrides, setNodeStyle]);
+    setEditingNode(selectedNodeId);
+    if (Object.keys(globalNode).length) setNodeStyle(selectedNodeId, globalNode);
+  }, [selectedNodeId, globalNode, setNodeStyle]);
 
   const addSelectedEdgeOverride = useCallback(() => {
-    if (!selectedEdgeKey) return;
-    setEdgeStyle(selectedEdgeKey, {
-      ...globalEdge,
-      ...(edgeOverrides[selectedEdgeKey] ?? {}),
-    });
-  }, [selectedEdgeKey, globalEdge, edgeOverrides, setEdgeStyle]);
+    if (!selectedEdgeKey || parallel.has(selectedEdgeKey)) return;
+    setEditingEdge(selectedEdgeKey);
+    if (Object.keys(globalEdge).length) setEdgeStyle(selectedEdgeKey, globalEdge);
+  }, [selectedEdgeKey, parallel, globalEdge, setEdgeStyle]);
 
   const resetAll = useCallback(() => {
+    setEditingNode(null);
+    setEditingEdge(null);
     setGlobalNodeStyle({});
     setGlobalEdgeStyle({});
     for (const id of Object.keys(nodeOverrides)) setNodeStyle(id, {});
@@ -476,7 +487,7 @@ export function StylePanel({
           <button
             onClick={resetAll}
             className="flex items-center gap-1 px-1.5 py-0.5 text-xs rounded hover:bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors"
-            title="Reset all styles"
+            title="Reset editable styles"
           >
             <RotateCcw size={10} />
             Reset
@@ -486,6 +497,11 @@ export function StylePanel({
 
       {/* Scrollable content */}
       <div className="flex-1 overflow-y-auto">
+        {selectedEdgeKey && parallel.has(selectedEdgeKey) && (
+          <p role="status" className="p-2 text-xs">
+            These connections share endpoints. Use <code>linkStyle {selectedIndex}</code> in the code editor to style the selected connection.
+          </p>
+        )}
         {/* Global Node Styles */}
         <Section title="Node Defaults">
           <SelectInput
@@ -577,7 +593,7 @@ export function StylePanel({
         <Section title="Object Overrides" defaultOpen={hasNodeOverrides || hasEdgeOverrides}>
           {/* Action buttons */}
           <div className="flex gap-1 flex-wrap">
-            {selectedNodeId && !nodeOverrides[selectedNodeId] && (
+            {selectedNodeId && !nodeRows[selectedNodeId] && (
               <button
                 onClick={addSelectedNodeOverride}
                 className="text-xs px-2 py-0.5 rounded border border-[var(--primary)] text-[var(--primary)] hover:bg-[var(--primary)]/10 transition-colors"
@@ -585,7 +601,7 @@ export function StylePanel({
                 + Style &quot;{graphLabels.nodeLabels[selectedNodeId] ?? selectedNodeId}&quot;
               </button>
             )}
-            {selectedEdgeKey && !edgeOverrides[selectedEdgeKey] && (
+            {selectedEdgeKey && !parallel.has(selectedEdgeKey) && !edgeRows[selectedEdgeKey] && (
               <button
                 onClick={addSelectedEdgeOverride}
                 className="text-xs px-2 py-0.5 rounded border border-[var(--primary)] text-[var(--primary)] hover:bg-[var(--primary)]/10 transition-colors"
@@ -601,7 +617,7 @@ export function StylePanel({
           </div>
 
           {/* Existing node overrides */}
-          {Object.entries(nodeOverrides).map(([id, style]) => (
+          {Object.entries(nodeRows).map(([id, style]) => (
             <ObjectStyleSection
               key={`node-${id}`}
               title="Node"
@@ -616,7 +632,11 @@ export function StylePanel({
           ))}
 
           {/* Existing edge overrides */}
-          {Object.entries(edgeOverrides).map(([id, style]) => (
+          {Object.entries(edgeRows).map(([id, style]) => parallel.has(id) ? (
+            <p key={id} className="py-1 text-xs text-[var(--muted-foreground)]">
+              {id.replace("->", " → ")} has multiple connections. Edit individual line styles in the code editor.
+            </p>
+          ) : (
             <ObjectStyleSection
               key={`edge-${id}`}
               title="Edge"

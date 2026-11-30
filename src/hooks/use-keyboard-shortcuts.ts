@@ -181,7 +181,8 @@ export function useKeyboardShortcuts({ onToggleSidebar, onToggleCode, onToggleCh
   );
 
   useEffect(() => {
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    // Claim editor shortcuts before the canvas's window-level fallback.
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
 }

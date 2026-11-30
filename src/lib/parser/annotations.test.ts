@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseAnnotations } from "./annotations";
+import { parseAnnotations, stylesFromCode, upsertDefaultsAnnotation } from "./annotations";
 
 describe("parseAnnotations — happy path", () => {
   it("parses a node directive with pos and size", () => {
@@ -55,6 +55,24 @@ describe("parseAnnotations — happy path", () => {
 });
 
 describe("parseAnnotations — error handling", () => {
+  it.each([
+    ["pos", "12"], ["size", "200"],
+    ["pos", ",4"], ["size", "200x"],
+    ["pos", "1,2,3"], ["size", "2x3x4"],
+    ["pos", "Infinity,1"], ["size", "1x1e999"],
+    ["pos", "1, "], ["size", "badx4"],
+  ])("reports malformed node geometry %s=%s and continues parsing", (key, value) => {
+    const raw = `    %%@ node A ${key}="${value}" fill=#abc`;
+    const code = ["flowchart TB", raw, "%%@ node B pos=-2.5,0 size=10.5x20 fill=#abc"].join("\n");
+    expect(parseAnnotations(code)).toEqual({
+      malformed: [{ lineNumber: 2, raw, reason: `invalid ${key} "${value}"` }],
+      annotations: [{
+        kind: "node", id: "B", position: { x: -2.5, y: 0 },
+        size: { width: 10.5, height: 20 }, style: { backgroundColor: "#abc" },
+      }],
+    });
+  });
+
   it("records malformed lines without throwing", () => {
     const code = `flowchart TB
     A[Start]
@@ -156,5 +174,39 @@ describe("serializeAnnotation — round trip", () => {
     const original = parseAnnotations(directive);
     expect(original.malformed).toEqual([]);
     expect(parseAnnotations(serializeAnnotation(original.annotations[0]))).toEqual(original);
+  });
+});
+
+describe("editing defaults in authored Mermaid", () => {
+  it.each(["\n", "\r\n"])("leaves frontmatter and the original diagram intact (%j)", (newline) => {
+    const source = ["---", "title: |", "  %%@ defaults node fill=yellow", "---", "sequenceDiagram", "    A->>B: Hi"].join(newline);
+    const edited = upsertDefaultsAnnotation(source, "node", { backgroundColor: "blue" });
+    expect(edited).toBe(source + newline + "    %%@ defaults node fill=blue");
+    expect(stylesFromCode(edited).globalNode).toEqual({ backgroundColor: "blue" });
+    expect(upsertDefaultsAnnotation(edited, "node", {})).toBe(source);
+    expect(stylesFromCode(source).globalNode).toBeUndefined();
+  });
+
+  it("edits the winning field and resets every copy without changing unrelated text", () => {
+    const source = "flowchart LR\r\nA --> B\n  %%@ defaults node  fill=red   keep=\"fill=green in text\"\r\n" +
+      "\t%%@ defaults edge lineWidth=2\n  %%@ defaults node\tfill=blue   size=014  \r\n%% note\n";
+    const edit = upsertDefaultsAnnotation(source, "node", { backgroundColor: "purple", fontSize: 14 });
+    expect(edit).toBe(source.replace("fill=blue", "fill=purple"));
+    const partial = upsertDefaultsAnnotation(edit, "node", { fontSize: 14 });
+    expect(partial).toBe(source.replace("  fill=red", "").replace("\tfill=blue", ""));
+    const reset = upsertDefaultsAnnotation(partial, "node", {});
+    expect(reset).toContain('  %%@ defaults node   keep="fill=green in text"\r\n');
+    expect(reset).not.toContain("size=014");
+    expect(stylesFromCode(reset).globalEdge).toEqual({ lineThickness: 2 });
+    expect(stylesFromCode(reset).globalNode).toEqual({});
+    expect(upsertDefaultsAnnotation(reset, "node", {})).toBe(reset);
+  });
+
+  it("adds and clears repeated edge defaults independently of node styles", () => {
+    const source = "graph TB\nA --> B\n%%@ defaults node fill=red\n";
+    const repeated = source + "%%@ defaults edge lineWidth=1\n%%@ defaults edge lineWidth=3\n";
+    const edit = upsertDefaultsAnnotation(repeated, "edge", { lineColor: "rgb(1, 2, 3)", lineThickness: 4 });
+    expect(stylesFromCode(edit).globalEdge).toEqual({ lineColor: "rgb(1, 2, 3)", lineThickness: 4 });
+    expect(upsertDefaultsAnnotation(edit, "edge", {})).toBe(source);
   });
 });
