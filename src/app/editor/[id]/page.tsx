@@ -20,6 +20,7 @@ export default function EditorPage() {
   const account = session?.user.id ?? null;
   const loadDiagram = useDiagramStore((s) => s.loadDiagram);
   const diagram = useDiagramStore((s) => s.diagram);
+  const documentLoad = useDiagramStore((s) => s.documentLoad);
   const [chatOpen, setChatOpen] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     if (typeof window !== "undefined") {
@@ -207,7 +208,7 @@ export default function EditorPage() {
         <div className="flex-1 flex overflow-hidden">
           <div className="flex-1 min-w-0">
             <ErrorBoundary>
-              <EditorLayout codeHidden={codeHidden} />
+              <EditorLayout key={documentLoad} codeHidden={codeHidden} />
             </ErrorBoundary>
           </div>
           {chatOpen && (

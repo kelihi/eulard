@@ -17,6 +17,7 @@ const MAX_HISTORY = 50;
 
 interface DiagramStore {
   diagram: DiagramState | null;
+  documentLoad: number;
   diagrams: DiagramListItem[];
   folders: Folder[];
   sharedFolders: Folder[];
@@ -166,6 +167,7 @@ function upsertDefaultsAnnotation(
 
 export const useDiagramStore = create<DiagramStore>((set, get) => ({
   diagram: null,
+  documentLoad: 0,
   diagrams: [],
   folders: [],
   sharedFolders: [],
@@ -346,6 +348,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
 
   loadDiagram: async (id: string, discardDraft = false) => {
     const load = ++latestLoad;
+    const confirmed = discardDraft ? get().diagram : null;
     if (discardDraft && get().diagram?.id === id) {
       if (saveTimeout) clearTimeout(saveTimeout);
       await pendingSave;
@@ -354,6 +357,9 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     if (!res.ok) throw new Error(`Failed to load diagram (${res.status})`);
     const data = (await res.json()) as DiagramState;
     if (load !== latestLoad) return;
+    if (confirmed && (get().diagram?.code !== confirmed.code || get().diagram?.title !== confirmed.title)) {
+      return; // The confirmation applies only to the draft the user saw.
+    }
     if (!discardDraft) {
       if (get().diagram?.id === id && get().isDirty) return;
       await get().flushSave();
@@ -388,6 +394,7 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
     set({
       diagram,
       migratedSidecars: { clearPositions, clearStyles },
+      documentLoad: load,
       isDirty: !!draft,
       saveError: draft ? draft.saveError ?? "Recovered an unsaved draft. Review it and save." : null,
       syncState: "idle",
