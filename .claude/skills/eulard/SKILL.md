@@ -17,6 +17,10 @@ Eulard is a collaborative AI-powered diagram editor at https://eulard.kelihi.com
 | `/eulard-update <id> <changes>` | Update a diagram |
 | `/eulard-delete <id>` | Delete a diagram |
 
+## MCP clients
+
+Clients that support stdio can launch the Eulard MCP from this checkout. See [connection settings and tools](../../../docs/mcp.md).
+
 ## Direct API Access
 
 All endpoints are at `https://eulard.kelihi.com/api/` and require `Authorization: Bearer $EULARD_API_KEY`.

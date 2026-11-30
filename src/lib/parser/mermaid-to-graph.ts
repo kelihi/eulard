@@ -7,52 +7,52 @@ import type {
   MermaidNodeType,
   MermaidEdgeType,
 } from "@/types/graph";
+import { edgesByEndpoint, parseAnnotations, resolveEdgeAnnotation, serializeAnnotation } from "./annotations";
+import type { NodeAnnotation, EdgeAnnotation } from "@/types/annotations";
 
 /**
  * Parse mermaid flowchart code into a graph model.
  * Only supports flowchart/graph diagram type.
- * Returns null if the code is not a flowchart.
+ * Returns null if any topology statement cannot be represented in full.
  */
 export function mermaidToGraph(code: string): FlowchartGraph | null {
-  const lines = code.split("\n").map((l) => l.trim()).filter(Boolean);
-  if (lines.length === 0) return null;
-
-  // Parse direction from first line
-  const dirMatch = lines[0].match(
+  const rawLines = code.trimStart().split(/\r?\n/);
+  const dirMatch = rawLines[0].trim().match(
     /^(?:flowchart|graph)\s+(TB|BT|LR|RL|TD)\s*$/i
   );
   if (!dirMatch) return null;
 
   const rawDir = dirMatch[1].toUpperCase();
-  const direction: FlowchartDirection = rawDir === "TD" ? "TB" : rawDir as FlowchartDirection;
+  const direction: FlowchartDirection = rawDir === "TD" ? "TB" : (rawDir as FlowchartDirection);
 
   const nodes = new Map<string, GraphNode>();
   const edges: GraphEdge[] = [];
   const subgraphs: GraphSubgraph[] = [];
+  const groupIds = new Set<string>();
+  const parents = new Map<string, string>();
+  const passthrough: string[] = [];
+  const objectAnnotations: { raw: string; ann: NodeAnnotation | EdgeAnnotation }[] = [];
+  let globalNodeStyle: FlowchartGraph["globalNodeStyle"];
+  let globalEdgeStyle: FlowchartGraph["globalEdgeStyle"];
   let edgeCounter = 0;
 
-  // Stack to track nested subgraph parsing
-  const subgraphStack: { id: string; label: string; nodeIds: string[]; parentId?: string }[] = [];
+  const subgraphStack: {
+    id: string;
+    label: string;
+    nodeIds: string[];
+    parentId?: string;
+  }[] = [];
 
-  // Process remaining lines
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i];
+  for (let i = 1; i < rawLines.length; i++) {
+    const rawLine = rawLines[i];
+    const line = rawLine.trim();
+    if (!line) continue;
 
-    // Skip comments, classDef, style, click directives
-    if (
-      line.startsWith("%%") ||
-      line.startsWith("classDef") ||
-      line.startsWith("style") ||
-      line.startsWith("click") ||
-      line.startsWith("linkStyle")
-    ) {
-      continue;
-    }
-
-    // Parse subgraph opening: subgraph ID[Label] or subgraph ID
-    const subgraphMatch = line.match(/^subgraph\s+(\S+?)(?:\s*\[(.+?)\])?\s*$/);
+    const subgraphMatch = line.match(/^subgraph\s+([\w-]+)(?:\s*\[([^\]]+)\])?$/);
     if (subgraphMatch) {
       const sgId = subgraphMatch[1];
+      if (groupIds.has(sgId) || nodes.has(sgId)) return null;
+      groupIds.add(sgId);
       const sgLabel = subgraphMatch[2] ?? sgId;
       const parentId = subgraphStack.length > 0
         ? subgraphStack[subgraphStack.length - 1].id
@@ -61,62 +61,96 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
       continue;
     }
 
-    // Parse subgraph closing
     if (line === "end") {
       const completed = subgraphStack.pop();
-      if (completed) {
-        subgraphs.push({
-          id: completed.id,
-          label: completed.label,
-          nodeIds: completed.nodeIds,
-          parentSubgraph: completed.parentId,
-        });
-      }
-      continue;
-    }
-
-    // Try to parse as edge: A --> B, A -->|label| B, A -- label --> B, etc.
-    const edgeResult = parseEdgeLine(line);
-    if (edgeResult) {
-      // Ensure source and target nodes exist
-      ensureNode(nodes, edgeResult.source);
-      ensureNode(nodes, edgeResult.target);
-      edges.push({
-        id: `e${edgeCounter++}`,
-        source: edgeResult.source.id,
-        target: edgeResult.target.id,
-        label: edgeResult.label,
-        type: edgeResult.edgeType,
+      if (!completed) return null;
+      subgraphs.push({
+        id: completed.id,
+        label: completed.label,
+        nodeIds: completed.nodeIds,
+        parentSubgraph: completed.parentId,
       });
-      // Track nodes inside the current subgraph
-      if (subgraphStack.length > 0) {
-        const current = subgraphStack[subgraphStack.length - 1];
-        if (!current.nodeIds.includes(edgeResult.source.id)) {
-          current.nodeIds.push(edgeResult.source.id);
-        }
-        if (!current.nodeIds.includes(edgeResult.target.id)) {
-          current.nodeIds.push(edgeResult.target.id);
-        }
-      }
       continue;
     }
 
-    // Try to parse as standalone node definition: A[Label], B{Decision}, etc.
-    const nodeResult = parseNodeDef(line);
-    if (nodeResult) {
-      if (!nodes.has(nodeResult.id)) {
-        nodes.set(nodeResult.id, {
-          ...nodeResult,
-          position: { x: 0, y: 0 },
-        });
+    if (line.startsWith("%%@")) {
+      const ann = parseAnnotations(rawLine).annotations[0];
+      if (ann?.kind === "node" || ann?.kind === "edge") {
+        objectAnnotations.push({ raw: rawLine, ann });
+        continue;
       }
-      // Track node inside the current subgraph
-      if (subgraphStack.length > 0) {
-        const current = subgraphStack[subgraphStack.length - 1];
-        if (!current.nodeIds.includes(nodeResult.id)) {
-          current.nodeIds.push(nodeResult.id);
-        }
+      if (ann?.kind === "defaults") {
+        if (ann.scope === "node") globalNodeStyle = { ...globalNodeStyle, ...ann.style };
+        else globalEdgeStyle = { ...globalEdgeStyle, ...ann.style };
       }
+      passthrough.push(rawLine);
+      continue;
+    }
+
+    if (line.startsWith("%%") || /^(?:classDef|class|style|click|linkStyle)\s/.test(line)) {
+      // A second semicolon-delimited statement can introduce more topology.
+      if (!line.startsWith("%%") && /;\s*\S/.test(line)) return null;
+      passthrough.push(rawLine);
+      continue;
+    }
+
+    let current = extractNode(line);
+    if (!current) return null;
+    const group = subgraphStack.at(-1);
+    // Historical sidecar IDs count one edge per line. Keep those IDs on
+    // the first segment and reserve a distinct namespace for extra links.
+    const legacyEdge = !current.rest.startsWith(":::");
+    let segment = 0;
+    let lineEdgeId = `line${i}`;
+    while (true) {
+      ensureNode(nodes, current.node);
+      const id = current.node.id;
+      if (groupIds.has(id)) return null;
+      const inlineClass = current.rest.match(/^:::([\w-]+)/);
+      if (inlineClass) {
+        passthrough.push(`    class ${id} ${inlineClass[1]}`);
+        current.rest = current.rest.slice(inlineClass[0].length).trimStart();
+      }
+      if (group && parents.get(id) !== group.id) {
+        if (parents.has(id)) return null;
+        group.nodeIds.push(id);
+        parents.set(id, group.id);
+      }
+      if (!current.rest) break;
+      const edge = parseEdgeTarget(current.rest);
+      if (!edge) return null;
+      if (segment === 0 && legacyEdge) lineEdgeId = `e${edgeCounter++}`;
+      edges.push({
+        id: segment === 0 ? lineEdgeId : `${lineEdgeId}_${segment}`,
+        source: current.node.id,
+        target: edge.target.node.id,
+        type: edge.edgeType,
+        label: edge.label,
+      });
+      current = edge.target;
+      segment++;
+    }
+  }
+
+  if (subgraphStack.length) return null;
+  const pairs = edgesByEndpoint(edges);
+  applyAnnotations(nodes, pairs, objectAnnotations.map(({ ann }) => ann));
+  // Keep metadata outside the graph model, including future annotation fields.
+  for (const { raw, ann } of objectAnnotations) {
+    if (ann.kind === "node" && nodes.has(ann.id)) {
+      const shape = ann.shape && !isMermaidNodeType(ann.shape) ? ann.shape : undefined;
+      if (shape || ann.extra) passthrough.push("    " + serializeAnnotation({
+        kind: "node", id: ann.id, shape, extra: ann.extra,
+      }));
+    } else if (ann.kind === "edge" && resolveEdgeAnnotation(pairs, ann)) {
+      continue;
+    } else if (ann.kind === "node" && ann.position && groupIds.has(ann.id)) {
+      subgraphs.find((group) => group.id === ann.id)!.position = ann.position;
+      if (ann.size || ann.shape || ann.style || ann.extra) {
+        passthrough.push("    " + serializeAnnotation({ ...ann, position: undefined }));
+      }
+    } else {
+      passthrough.push(raw);
     }
   }
 
@@ -126,7 +160,54 @@ export function mermaidToGraph(code: string): FlowchartGraph | null {
     nodes: Array.from(nodes.values()),
     edges,
     subgraphs,
+    passthrough,
+    ...(passthrough.some((line) => /^\s*linkStyle\s+\d/.test(line))
+      ? { linkStyleEdgeOrder: edges.map((edge) => edge.id) }
+      : {}),
+    globalNodeStyle,
+    globalEdgeStyle,
   };
+}
+
+function applyAnnotations(
+  nodes: Map<string, GraphNode>,
+  pairs: Map<string, GraphEdge[]>,
+  annotations: ReturnType<typeof parseAnnotations>["annotations"]
+) {
+  for (const ann of annotations) {
+    if (ann.kind === "node") {
+      const node = nodes.get(ann.id);
+      if (!node) continue;
+      if (ann.position) {
+        node.position = ann.position;
+        node.hasExplicitPosition = true;
+      }
+      if (ann.size) node.size = ann.size;
+      if (ann.style) node.style = { ...node.style, ...ann.style };
+      if (ann.shape && isMermaidNodeType(ann.shape)) node.type = ann.shape;
+    } else if (ann.kind === "edge") {
+      const edge = resolveEdgeAnnotation(pairs, ann);
+      if (!edge) continue;
+      if (ann.style) edge.style = { ...edge.style, ...ann.style };
+      if (ann.extra) edge.annotationExtra = { ...edge.annotationExtra, ...ann.extra };
+    }
+  }
+}
+
+const VALID_SHAPES: ReadonlySet<string> = new Set([
+  "default",
+  "decision",
+  "stadium",
+  "subroutine",
+  "cylinder",
+  "circle",
+  "hexagon",
+  "parallelogram",
+  "trapezoid",
+]);
+
+function isMermaidNodeType(value: string): value is MermaidNodeType {
+  return VALID_SHAPES.has(value);
 }
 
 interface ParsedNodeDef {
@@ -135,76 +216,22 @@ interface ParsedNodeDef {
   type: MermaidNodeType;
 }
 
-interface ParsedEdge {
-  source: ParsedNodeDef;
-  target: ParsedNodeDef;
-  label?: string;
-  edgeType: MermaidEdgeType;
-}
-
 function ensureNode(nodes: Map<string, GraphNode>, def: ParsedNodeDef) {
-  if (!nodes.has(def.id)) {
+  if (!nodes.has(def.id) || def.label !== def.id || def.type !== "default") {
     nodes.set(def.id, { ...def, position: { x: 0, y: 0 } });
-  } else if (def.label !== def.id) {
-    // Update label if the node now has a richer definition
-    const existing = nodes.get(def.id)!;
-    if (existing.label === existing.id) {
-      existing.label = def.label;
-      existing.type = def.type;
-    }
   }
 }
 
-/**
- * Parse a node definition like:
- *   A[Label]  A{Label}  A(Label)  A((Label))  A[[Label]]  A[(Label)]
- */
-function parseNodeDef(text: string): ParsedNodeDef | null {
-  text = text.trim();
-
-  // Match node with shape: ID + shape delimiter + label + closing delimiter
-  const patterns: Array<{
-    regex: RegExp;
-    type: MermaidNodeType;
-  }> = [
-    { regex: /^(\w+)\{\{(.+?)\}\}/, type: "default" }, // hexagon {{}}
-    { regex: /^(\w+)\[\[(.+?)\]\]/, type: "subroutine" }, // subroutine [[]]
-    { regex: /^(\w+)\[\((.+?)\)\]/, type: "cylinder" }, // cylinder [()]
-    { regex: /^(\w+)\(\((.+?)\)\)/, type: "circle" }, // circle (())
-    { regex: /^(\w+)\((.+?)\)/, type: "stadium" }, // stadium ()
-    { regex: /^(\w+)\{(.+?)\}/, type: "decision" }, // diamond/decision {}
-    { regex: /^(\w+)\[(.+?)\]/, type: "default" }, // rectangle []
-  ];
-
-  for (const { regex, type } of patterns) {
-    const m = text.match(regex);
-    if (m) {
-      return { id: m[1], label: m[2].trim(), type };
-    }
-  }
-
-  // Plain node ID with no shape
-  const plainMatch = text.match(/^(\w+)$/);
-  if (plainMatch) {
-    return { id: plainMatch[1], label: plainMatch[1], type: "default" };
-  }
-
-  return null;
-}
-
-/**
- * Extract a node definition from the start of a string.
- * Returns the parsed node and the remaining string.
- */
 function extractNode(text: string): { node: ParsedNodeDef; rest: string } | null {
   text = text.trim();
 
-  // Try shaped nodes first
   const patterns: Array<{
     regex: RegExp;
     type: MermaidNodeType;
   }> = [
-    { regex: /^(\w+)\{\{(.+?)\}\}/, type: "default" },
+    { regex: /^(\w+)\{\{(.+?)\}\}/, type: "hexagon" },
+    { regex: /^(\w+)\[\/(.+?)\/\]/, type: "parallelogram" },
+    { regex: /^(\w+)\[\/(.+?)\\\]/, type: "trapezoid" },
     { regex: /^(\w+)\[\[(.+?)\]\]/, type: "subroutine" },
     { regex: /^(\w+)\[\((.+?)\)\]/, type: "cylinder" },
     { regex: /^(\w+)\(\((.+?)\)\)/, type: "circle" },
@@ -223,7 +250,6 @@ function extractNode(text: string): { node: ParsedNodeDef; rest: string } | null
     }
   }
 
-  // Plain ID — grab until arrow characters or whitespace
   const plainMatch = text.match(/^(\w+)/);
   if (plainMatch) {
     return {
@@ -235,80 +261,14 @@ function extractNode(text: string): { node: ParsedNodeDef; rest: string } | null
   return null;
 }
 
-/**
- * Parse an edge line like:
- *   A --> B
- *   A -->|label| B
- *   A -- label --> B
- *   A -.-> B
- *   A ==> B
- *   A --- B
- */
-function parseEdgeLine(line: string): ParsedEdge | null {
-  // Extract source node
-  const sourceResult = extractNode(line);
-  if (!sourceResult) return null;
-
-  let rest = sourceResult.rest;
-  if (!rest) return null;
-
-  // Match arrow patterns
-  // Dotted: -.-> or -..->
-  // Thick: ==> or ===>
-  // Normal: --> or ---> or ---
-  // With text: -- text --> or -. text .-> or == text ==>
-  // With pipe text: -->|text| or -.->|text| or ==>|text|
-
-  let edgeType: MermaidEdgeType = "arrow";
-  let label: string | undefined;
-
-  // Pattern: -- text --> (text between dashes and arrow)
-  const textArrowMatch = rest.match(/^--\s+(.+?)\s+-->/);
-  if (textArrowMatch) {
-    label = textArrowMatch[1];
-    rest = rest.slice(textArrowMatch[0].length).trim();
-  } else {
-    const dottedTextMatch = rest.match(/^-\.\s+(.+?)\s+\.->/);
-    if (dottedTextMatch) {
-      edgeType = "dotted";
-      label = dottedTextMatch[1];
-      rest = rest.slice(dottedTextMatch[0].length).trim();
-    } else {
-      const thickTextMatch = rest.match(/^==\s+(.+?)\s+==>/);
-      if (thickTextMatch) {
-        edgeType = "thick";
-        label = thickTextMatch[1];
-        rest = rest.slice(thickTextMatch[0].length).trim();
-      } else {
-        // Arrow without inline text
-        const arrowMatch = rest.match(/^(-\.+->|=+>|-+>|-+)/);
-        if (!arrowMatch) return null;
-
-        const arrow = arrowMatch[1];
-        if (arrow.startsWith("-.") || arrow.startsWith("-..")) edgeType = "dotted";
-        else if (arrow.startsWith("=")) edgeType = "thick";
-        else edgeType = "arrow";
-
-        rest = rest.slice(arrowMatch[0].length).trim();
-
-        // Check for pipe label: |text|
-        const pipeMatch = rest.match(/^\|(.+?)\|\s*/);
-        if (pipeMatch) {
-          label = pipeMatch[1];
-          rest = rest.slice(pipeMatch[0].length).trim();
-        }
-      }
-    }
-  }
-
-  // Extract target node
-  const targetResult = extractNode(rest);
-  if (!targetResult) return null;
-
-  return {
-    source: sourceResult.node,
-    target: targetResult.node,
-    label,
-    edgeType,
-  };
+function parseEdgeTarget(rest: string) {
+  // Longer/undirected connectors have distinct Mermaid semantics and need a
+  // read-only preview until the graph model can represent them.
+  const textLink = rest.match(/^(--|==|-\.)\s+(.+?)\s+(-->|==>|\.->)\s*/);
+  const link = textLink ?? rest.match(/^(-->|==>|-\.->)\s*(?:\|([^|]+)\|)?\s*/);
+  if (!link) return null;
+  const edgeType: MermaidEdgeType = link[1].startsWith("=") ? "thick"
+    : link[1].startsWith("-.") ? "dotted" : "arrow";
+  const target = extractNode(rest.slice(link[0].length));
+  return target ? { target, edgeType, label: link[2] } : null;
 }

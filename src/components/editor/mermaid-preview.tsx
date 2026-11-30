@@ -2,8 +2,13 @@
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useDiagramStore } from "@/stores/diagram-store";
+import { getMermaidInitConfig } from "@/lib/mermaid-theme";
+import type { FlowDB } from "mermaid/dist/diagrams/flowchart/flowDb.js";
+import type { FlowEdge } from "mermaid/dist/diagrams/flowchart/types.js";
 import type { DiagramStyles } from "@/types/graph";
-import { getMermaidInitConfig, applyMermaidTheme } from "@/lib/mermaid-theme";
+import { edgeAnnotationKey, parseAnnotations, stylesFromCode } from "@/lib/parser/annotations";
+import { isLineColor } from "@/lib/parser/native-link-styles";
+import { parseMermaidSource } from "@/lib/parser/parse-mermaid-source";
 import {
   ZoomIn,
   ZoomOut,
@@ -13,25 +18,25 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  AlertCircle,
 } from "lucide-react";
 
 let mermaidInstance: typeof import("mermaid") | null = null;
 let renderCounter = 0;
-let lastThemeDark: boolean | null = null;
+let styleScopeCounter = 0;
+const originalViewBoxes = new WeakMap<SVGSVGElement, string>();
 
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 5;
 const ZOOM_STEP = 0.25;
 
 async function getMermaid() {
-  const currentDark = typeof window !== "undefined"
-    ? window.matchMedia("(prefers-color-scheme: dark)").matches
-    : false;
-
-  if (!mermaidInstance || lastThemeDark !== currentDark) {
+  if (!mermaidInstance) {
     mermaidInstance = await import("mermaid");
-    mermaidInstance.default.initialize(getMermaidInitConfig());
-    lastThemeDark = currentDark;
+    mermaidInstance.default.initialize({
+      ...getMermaidInitConfig(),
+      theme: "default",
+    });
   }
   return mermaidInstance.default;
 }
@@ -65,13 +70,71 @@ function sanitizeCssSelector(value: string): string {
   return value.replace(/[\\"'\[\]{}();:]/g, "");
 }
 
+type PreviewEdge = Pick<FlowEdge, "id" | "start" | "end">;
+
+export async function previewEdgeTopology(
+  mermaid: typeof import("mermaid").default,
+  source: string,
+  diagramType: string,
+): Promise<PreviewEdge[]> {
+  if (!["flowchart", "flowchart-v2", "flowchart-elk"].includes(diagramType)) return [];
+  const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
+  if (diagram.type !== diagramType) return [];
+  return (diagram.db as FlowDB).getEdges();
+}
+
+function annotationPaths(svg: SVGSVGElement, edges: PreviewEdge[]) {
+  const pathsById = new Map<string, SVGPathElement | null>();
+  for (const path of svg.querySelectorAll<SVGPathElement>("path.flowchart-link[id]")) {
+    pathsById.set(path.id, pathsById.has(path.id) ? null : path);
+  }
+  const pairs = new Map<string, PreviewEdge[]>();
+  const seenIds = new Set<string>();
+  for (const edge of edges) {
+    const pair = `${edge.start}->${edge.end}`;
+    if (!pairs.has(pair)) pairs.set(pair, []);
+    pairs.get(pair)!.push(edge);
+    // Distinct endpoint pairs can generate the same DOM ID, even if only one
+    // path is painted. A duplicate parsed or rendered ID cannot identify a link.
+    if (edge.id) {
+      if (seenIds.has(edge.id)) pathsById.set(edge.id, null);
+      seenIds.add(edge.id);
+    }
+  }
+  const targets = new Map<string, SVGPathElement>();
+  for (const [pair, links] of pairs) {
+    links.forEach(({ id }, ordinal) => {
+      const path = id && pathsById.get(id);
+      if (!path) return;
+      targets.set(id, path);
+      targets.set(`${pair}#${ordinal}`, path);
+      if (links.length === 1) targets.set(pair, path);
+    });
+  }
+  return targets;
+}
+
 /** Build CSS rules from diagram styles and inject into SVG */
-function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
+export function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles, edges: PreviewEdge[] = []): void {
   // Remove any previously injected style element
   const existingStyle = svgEl.querySelector("style[data-eulard-styles]");
   if (existingStyle) existingStyle.remove();
+  const originalBox = originalViewBoxes.get(svgEl);
+  if (originalBox !== undefined) {
+    svgEl.setAttribute("viewBox", originalBox);
+    originalViewBoxes.delete(svgEl);
+  }
 
+  // Preview and Mermaid's temporary measuring SVG share a document. Scope
+  // each selector independently so standalone SVG readers can use plain CSS.
+  const scope = String(++styleScopeCounter);
+  const scoped = (...selectors: string[]) =>
+    selectors.map(selector => `[data-eulard-style-scope="${scope}"] ${selector}`).join(", ");
+  const children = (parent: string, ...selectors: string[]) =>
+    scoped(...selectors.map(selector => `${parent} ${selector}`));
   const rules: string[] = [];
+  const paths = Array.from(svgEl.querySelectorAll<SVGPathElement>(".edgePath path, path.flowchart-link"));
+  const localWidths = new Map<SVGPathElement, number>();
   const gNode = styles.globalNode;
   const gEdge = styles.globalEdge;
 
@@ -86,7 +149,7 @@ function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
       nodeRectRules.push(`stroke: ${sanitizeCssValue(gNode.borderColor)} !important`);
     if (nodeRectRules.length > 0) {
       rules.push(
-        `.node rect, .node polygon, .node circle, .node ellipse, .node path { ${nodeRectRules.join("; ")} }`
+        `${children(".node", "rect", "polygon", "circle", "ellipse", "path")} { ${nodeRectRules.join("; ")} }`
       );
     }
 
@@ -98,30 +161,31 @@ function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
       nodeLabelRules.push(`color: ${sanitizeCssValue(gNode.fontColor)} !important; fill: ${sanitizeCssValue(gNode.fontColor)} !important`);
     if (nodeLabelRules.length > 0) {
       rules.push(
-        `.node .nodeLabel, .node .label { ${nodeLabelRules.join("; ")} }`
+        `${children(".node", ".nodeLabel", ".label")} { ${nodeLabelRules.join("; ")} }`
       );
     }
   }
 
   // Global edge styles
   if (gEdge) {
-    const edgePathRules: string[] = [];
     const edgeLabelRules: string[] = [];
 
-    if (gEdge.lineColor)
-      edgePathRules.push(`stroke: ${sanitizeCssValue(gEdge.lineColor)} !important`);
-    if (gEdge.lineThickness)
-      edgePathRules.push(`stroke-width: ${sanitizeCssValue(String(gEdge.lineThickness))}px !important`);
-    if (edgePathRules.length > 0) {
+    // Mermaid emits native linkStyle properties inline on the exact edge.
+    // Apply each default independently so a native width can inherit color.
+    for (const path of paths) {
+      path.toggleAttribute("data-default-stroke", !path.style.getPropertyValue("stroke"));
+      path.toggleAttribute("data-default-width", !path.style.getPropertyValue("stroke-width"));
+    }
+    const color = gEdge.lineColor?.trim();
+    if (color && isLineColor(color)) {
       rules.push(
-        `.edgePath path, .flowchart-link { ${edgePathRules.join("; ")} }`
+        `${scoped("[data-default-stroke]")} { stroke: ${color} !important }`,
+        `${scoped("marker path:not([fill])", ".arrowheadPath:not([fill])")} { fill: ${color} !important }`,
+        `${scoped("marker path:not([stroke])", ".arrowheadPath:not([stroke])")} { stroke: ${color} !important }`
       );
-      // Also style arrowheads to match
-      if (gEdge.lineColor) {
-        rules.push(
-          `marker path, .arrowheadPath { fill: ${sanitizeCssValue(gEdge.lineColor)} !important; stroke: ${sanitizeCssValue(gEdge.lineColor)} !important }`
-        );
-      }
+    }
+    if (gEdge.lineThickness != null) {
+      rules.push(`${scoped("[data-default-width]")} { stroke-width: ${sanitizeCssValue(String(gEdge.lineThickness))}px !important }`);
     }
 
     if (gEdge.fontFamily)
@@ -132,7 +196,7 @@ function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
       edgeLabelRules.push(`color: ${sanitizeCssValue(gEdge.fontColor)} !important; fill: ${sanitizeCssValue(gEdge.fontColor)} !important`);
     if (edgeLabelRules.length > 0) {
       rules.push(
-        `.edgeLabel, .edgeLabel .label, .edgeLabel span { ${edgeLabelRules.join("; ")} }`
+        `${scoped(".edgeLabel", ".edgeLabel .label", ".edgeLabel span", ".edgeLabel text", ".edgeLabel tspan")} { ${edgeLabelRules.join("; ")} }`
       );
     }
   }
@@ -141,6 +205,7 @@ function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
   if (styles.nodes) {
     for (const [nodeId, ns] of Object.entries(styles.nodes)) {
       const safeNodeId = sanitizeCssSelector(nodeId);
+      const group = `g[id*="flowchart-${safeNodeId}-"]`;
       const rectRules: string[] = [];
       const labelRules: string[] = [];
 
@@ -150,7 +215,7 @@ function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
         rectRules.push(`stroke: ${sanitizeCssValue(ns.borderColor)} !important`);
       if (rectRules.length > 0) {
         rules.push(
-          `g[id*="flowchart-${safeNodeId}-"] rect, g[id*="flowchart-${safeNodeId}-"] polygon, g[id*="flowchart-${safeNodeId}-"] circle, g[id*="flowchart-${safeNodeId}-"] ellipse { ${rectRules.join("; ")} }`
+          `${children(group, "rect", "polygon", "circle", "ellipse")} { ${rectRules.join("; ")} }`
         );
       }
 
@@ -162,26 +227,33 @@ function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
         labelRules.push(`color: ${sanitizeCssValue(ns.fontColor)} !important; fill: ${sanitizeCssValue(ns.fontColor)} !important`);
       if (labelRules.length > 0) {
         rules.push(
-          `g[id*="flowchart-${safeNodeId}-"] .nodeLabel, g[id*="flowchart-${safeNodeId}-"] .label { ${labelRules.join("; ")} }`
+          `${children(group, ".nodeLabel", ".label")} { ${labelRules.join("; ")} }`
         );
       }
     }
   }
 
   // Per-edge overrides
-  if (styles.edges) {
-    for (const [edgeId, es] of Object.entries(styles.edges)) {
-      const safeEdgeId = sanitizeCssSelector(edgeId);
+  if (styles.edges && edges.length) {
+    const targets = annotationPaths(svgEl, edges);
+    for (const [edgeKey, es] of Object.entries(styles.edges)) {
+      const path = targets.get(edgeKey);
+      if (!path) continue;
+      // The ID is authored Mermaid text. CSS hex escapes also preserve Unicode
+      // and punctuation in IDs inside the standalone SVG's quoted selectors.
+      const id = path.id.replace(/[^\w-]/gu, char => `\\${char.codePointAt(0)!.toString(16)} `);
       const pathRules: string[] = [];
       const labelRules: string[] = [];
 
       if (es.lineColor)
         pathRules.push(`stroke: ${sanitizeCssValue(es.lineColor)} !important`);
-      if (es.lineThickness)
+      if (es.lineThickness != null) {
+        localWidths.set(path, es.lineThickness);
         pathRules.push(`stroke-width: ${sanitizeCssValue(String(es.lineThickness))}px !important`);
+      }
       if (pathRules.length > 0) {
         rules.push(
-          `g[id*="${safeEdgeId}"] path { ${pathRules.join("; ")} }`
+          `${scoped(`path.flowchart-link[id="${id}"]`)} { ${pathRules.join("; ")} }`
         );
       }
 
@@ -193,18 +265,52 @@ function applyStylesToSvg(svgEl: SVGSVGElement, styles: DiagramStyles): void {
         labelRules.push(`color: ${sanitizeCssValue(es.fontColor)} !important; fill: ${sanitizeCssValue(es.fontColor)} !important`);
       if (labelRules.length > 0) {
         rules.push(
-          `g[id*="${safeEdgeId}"] .edgeLabel span { ${labelRules.join("; ")} }`
+          `${children(`.edgeLabel [data-id="${id}"]`, "span", "text", "tspan")} { ${labelRules.join("; ")} }`
         );
       }
     }
+  }
+
+  // Mermaid arrowheads can use user-space units: a zero-width stroke can still
+  // paint its markers. Follow the same width cascade without editing shared defs.
+  for (const path of paths) {
+    const native = path.style.getPropertyValue("stroke-width");
+    const local = localWidths.get(path);
+    const width = local != null && !path.style.getPropertyPriority("stroke-width")
+      ? local : native || gEdge?.lineThickness;
+    path.toggleAttribute("data-eulard-no-markers", width != null && parseFloat(String(width)) === 0);
+  }
+  if (svgEl.querySelector("[data-eulard-no-markers]")) {
+    rules.push(`${scoped("[data-eulard-no-markers]")} { marker-start: none !important; marker-mid: none !important; marker-end: none !important }`);
   }
 
   if (rules.length === 0) return;
 
   const styleEl = document.createElementNS("http://www.w3.org/2000/svg", "style");
   styleEl.setAttribute("data-eulard-styles", "true");
+  svgEl.setAttribute("data-eulard-style-scope", scope);
   styleEl.textContent = rules.join("\n");
   svgEl.prepend(styleEl);
+
+  // Mermaid sizes the viewport before Eulard applies the requested typeface.
+  // Root-local geometry includes the transforms of all nested edge labels.
+  const labelMetricsChanged = gEdge?.fontFamily || gEdge?.fontSize ||
+    Object.values(styles.edges ?? {}).some(style => style.fontFamily || style.fontSize);
+  if (labelMetricsChanged && svgEl.isConnected && svgEl.ownerDocument.defaultView && svgEl.querySelector(".edgeLabel text")) {
+    const original = svgEl.getAttribute("viewBox");
+    if (!original) return;
+    const box = svgEl.viewBox.baseVal;
+    const content = svgEl.getBBox();
+    if (!content.width || !content.height) return;
+    const left = Math.min(box.x, content.x);
+    const top = Math.min(box.y, content.y);
+    const right = Math.max(box.x + box.width, content.x + content.width);
+    const bottom = Math.max(box.y + box.height, content.y + content.height);
+    if (left !== box.x || top !== box.y || right !== box.x + box.width || bottom !== box.y + box.height) {
+      originalViewBoxes.set(svgEl, original);
+      svgEl.setAttribute("viewBox", `${left} ${top} ${right - left} ${bottom - top}`);
+    }
+  }
 }
 
 export function MermaidPreview() {
@@ -214,7 +320,9 @@ export function MermaidPreview() {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [parseError, setParseError] = useState<string | null>(null);
+  const { annotations, malformed: malformedAnnotations } = useMemo(() => parseAnnotations(code), [code]);
   const generationRef = useRef(0);
+  const mountedEdges = useRef<PreviewEdge[] | null>(null);
 
   // Zoom/pan state
   const [zoom, setZoom] = useState(1);
@@ -226,12 +334,6 @@ export function MermaidPreview() {
   // Section toggle state
   const [sections, setSections] = useState<SubgraphSection[]>([]);
   const [sectionPanelOpen, setSectionPanelOpen] = useState(false);
-  const sectionsRef = useRef<SubgraphSection[]>([]);
-
-  // Keep sectionsRef in sync with sections state so async callbacks can read latest value
-  useEffect(() => {
-    sectionsRef.current = sections;
-  }, [sections]);
 
   // Parse subgraphs whenever code changes
   const parsedSections = useMemo(() => parseSubgraphs(code), [code]);
@@ -245,64 +347,56 @@ export function MermaidPreview() {
     });
   }, [parsedSections]);
 
-  // Apply section visibility to the SVG DOM
-  const applySectionVisibility = useCallback(
-    (targetSections: SubgraphSection[]) => {
-      if (!containerRef.current) return;
-      const svgEl = containerRef.current.querySelector("svg");
-      if (!svgEl) return;
+  // Apply section visibility to SVG
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const svgEl = containerRef.current.querySelector("svg");
+    if (!svgEl) return;
 
-      for (const section of targetSections) {
-        const groups = svgEl.querySelectorAll<SVGGElement>("g.cluster");
-        for (const g of groups) {
-          const gId = g.getAttribute("id") ?? "";
-          const labelEl = g.querySelector(".cluster-label, .nodeLabel");
-          const labelText = labelEl?.textContent?.trim() ?? "";
-          if (
-            gId.includes(section.id) ||
-            labelText === section.label ||
-            labelText === section.id
-          ) {
-            g.style.display = section.visible ? "" : "none";
-          }
-        }
-
-        // Also hide individual nodes within hidden subgraphs by matching ids
-        const escapedId = CSS.escape(section.id);
-        const nodeGroups = svgEl.querySelectorAll<SVGGElement>(
-          `g[id*="${escapedId}"]`
-        );
-        for (const ng of nodeGroups) {
-          if (!ng.classList.contains("cluster")) {
-            ng.style.display = section.visible ? "" : "none";
-          }
+    for (const section of sections) {
+      // Mermaid renders subgraphs as <g> with class "cluster" and an id containing the subgraph id
+      const groups = svgEl.querySelectorAll<SVGGElement>("g.cluster");
+      for (const g of groups) {
+        const gId = g.getAttribute("id") ?? "";
+        const labelEl = g.querySelector(".cluster-label, .nodeLabel");
+        const labelText = labelEl?.textContent?.trim() ?? "";
+        if (
+          gId.includes(section.id) ||
+          labelText === section.label ||
+          labelText === section.id
+        ) {
+          g.style.display = section.visible ? "" : "none";
         }
       }
-    },
-    []
-  );
 
-  // Re-apply section visibility whenever sections state changes
-  useEffect(() => {
-    applySectionVisibility(sections);
-  }, [sections, applySectionVisibility]);
-
-  // Re-init mermaid and re-render when system theme changes
-  const [, setThemeTick] = useState(0);
-  useEffect(() => {
-    const mql = window.matchMedia("(prefers-color-scheme: dark)");
-    const handler = () => {
-      // Force mermaid re-init on next render
-      lastThemeDark = null;
-      setThemeTick((t) => t + 1);
-    };
-    mql.addEventListener("change", handler);
-    return () => mql.removeEventListener("change", handler);
-  }, []);
+      // Also hide individual nodes within hidden subgraphs by matching ids
+      const nodeGroups = svgEl.querySelectorAll<SVGGElement>(
+        `g[id*="${section.id}"]`
+      );
+      for (const ng of nodeGroups) {
+        if (!ng.classList.contains("cluster")) {
+          ng.style.display = section.visible ? "" : "none";
+        }
+      }
+    }
+  }, [sections]);
 
   // Mermaid render effect
   useEffect(() => {
     const generation = ++generationRef.current;
+    const needsEdges = !!styleOverridesJson || annotations.some(ann => ann.kind === "edge" && ann.style);
+    function applyStyles(svg: SVGSVGElement, edges: PreviewEdge[] | null) {
+      const topology = edges ?? [];
+      applyStylesToSvg(svg, stylesFromCodeAndSidecar(code, styleOverridesJson, topology), topology);
+    }
+    const mounted = containerRef.current;
+    const svg = mounted?.querySelector("svg");
+    if (svg && mounted?.dataset.exportPreview === code && (mountedEdges.current || !needsEdges)) {
+      applyStyles(svg, mountedEdges.current);
+      setParseError(null);
+      setError(null);
+      return;
+    }
 
     const timer = setTimeout(async () => {
       if (!code.trim() || !containerRef.current) return;
@@ -310,12 +404,15 @@ export function MermaidPreview() {
 
       try {
         const mermaid = await getMermaid();
-        await mermaid.parse(code);
+        const renderCode = await parseMermaidSource(mermaid, code);
 
         if (generation !== generationRef.current) return;
 
         const id = `mermaid-${++renderCounter}`;
-        const { svg } = await mermaid.render(id, code);
+        const { svg, diagramType } = await mermaid.render(id, renderCode);
+        const edges = needsEdges
+          ? await previewEdgeTopology(mermaid, renderCode, diagramType)
+          : null;
 
         if (generation !== generationRef.current) return;
 
@@ -323,7 +420,7 @@ export function MermaidPreview() {
         const DOMPurify = (await import("dompurify")).default;
         const clean = DOMPurify.sanitize(svg, {
           USE_PROFILES: { svg: true, svgFilters: true, html: true },
-          ADD_TAGS: ["foreignObject"],
+          ADD_TAGS: ["foreignObject", "style"],
           HTML_INTEGRATION_POINTS: { foreignobject: true },
           FORBID_TAGS: ["script", "iframe"],
           FORBID_ATTR: [
@@ -338,23 +435,13 @@ export function MermaidPreview() {
 
         if (containerRef.current && generation === generationRef.current) {
           containerRef.current.innerHTML = clean;
-          // Re-apply section visibility to the newly rendered SVG
-          applySectionVisibility(sectionsRef.current);
 
-          // Apply base theme CSS to the rendered SVG
+          // Apply style overrides to the rendered SVG (sidecar JSON + code annotations)
           const svgEl = containerRef.current.querySelector("svg");
           if (svgEl) {
-            applyMermaidTheme(svgEl as SVGSVGElement);
-
-            // Apply user style overrides on top of the base theme
-            if (styleOverridesJson) {
-              try {
-                const styles = JSON.parse(styleOverridesJson) as DiagramStyles;
-                applyStylesToSvg(svgEl as SVGSVGElement, styles);
-              } catch {
-                // ignore invalid JSON
-              }
-            }
+            mountedEdges.current = edges;
+            applyStyles(svgEl, edges);
+            containerRef.current.dataset.exportPreview = code;
           }
 
           setParseError(null);
@@ -370,28 +457,7 @@ export function MermaidPreview() {
     }, 300);
 
     return () => clearTimeout(timer);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- styleOverridesJson intentionally excluded; style-only updates handled by dedicated effect below
-  }, [code, setError, applySectionVisibility]);
-
-  // Re-apply styles when styleOverrides changes without re-rendering
-  useEffect(() => {
-    if (!containerRef.current) return;
-    const svgEl = containerRef.current.querySelector("svg");
-    if (!svgEl) return;
-
-    if (styleOverridesJson) {
-      try {
-        const styles = JSON.parse(styleOverridesJson) as DiagramStyles;
-        applyStylesToSvg(svgEl, styles);
-      } catch {
-        // ignore invalid JSON
-      }
-    } else {
-      // Remove any injected styles
-      const existingStyle = svgEl.querySelector("style[data-eulard-styles]");
-      if (existingStyle) existingStyle.remove();
-    }
-  }, [styleOverridesJson]);
+  }, [code, styleOverridesJson, annotations, setError]);
 
   // Zoom helpers
   const clampZoom = useCallback((z: number) => {
@@ -591,6 +657,18 @@ export function MermaidPreview() {
         </div>
       )}
 
+      {!parseError && malformedAnnotations.length > 0 && (
+        <div
+          className="px-3 py-1.5 text-xs bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 border-b border-amber-200 dark:border-amber-900 shrink-0 flex items-center gap-1"
+          title={malformedAnnotations
+            .map((entry) => `Line ${entry.lineNumber}: ${entry.reason}`)
+            .join("\n")}
+        >
+          <AlertCircle size={12} />
+          {malformedAnnotations.length} malformed annotation{malformedAnnotations.length === 1 ? "" : "s"}
+        </div>
+      )}
+
       {/* Zoomable/pannable viewport */}
       <div
         ref={viewportRef}
@@ -611,6 +689,7 @@ export function MermaidPreview() {
       >
         <div
           ref={containerRef}
+          data-export-preview=""
           className="mermaid-preview p-4 flex items-start justify-center origin-center"
           style={{
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
@@ -631,4 +710,48 @@ export function MermaidPreview() {
       )}
     </div>
   );
+}
+
+function mergeObjectStyles<T extends object>(
+  legacy: Record<string, T> = {}, fromCode: Record<string, T> = {}
+): Record<string, T> {
+  const merged = new Map(Object.entries(legacy));
+  for (const [key, fields] of Object.entries(fromCode)) {
+    const inherited = merged.get(key);
+    // Apply code after every legacy key, including another name for the same link.
+    merged.delete(key);
+    merged.set(key, { ...inherited, ...fields });
+  }
+  return Object.fromEntries(merged);
+}
+
+/**
+ * Build a DiagramStyles view from legacy sidecar JSON, then layer code
+ * annotations on top.
+ */
+export function stylesFromCodeAndSidecar(
+  code: string,
+  styleOverridesJson: string | null,
+  edges: readonly PreviewEdge[] = []
+): DiagramStyles {
+  const result: DiagramStyles = {};
+  if (styleOverridesJson) {
+    try {
+      const parsed = JSON.parse(styleOverridesJson) as DiagramStyles;
+      result.globalNode = { ...parsed.globalNode };
+      result.globalEdge = { ...parsed.globalEdge };
+      result.nodes = { ...parsed.nodes };
+      result.edges = { ...parsed.edges };
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+
+  const codeStyles = stylesFromCode(code, edges.map(edge => edgeAnnotationKey(edge.start, edge.end)));
+  return {
+    globalNode: { ...result.globalNode, ...codeStyles.globalNode },
+    globalEdge: { ...result.globalEdge, ...codeStyles.globalEdge },
+    nodes: mergeObjectStyles(result.nodes, codeStyles.nodes),
+    edges: mergeObjectStyles(result.edges, codeStyles.edges),
+  };
 }

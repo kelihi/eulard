@@ -151,12 +151,6 @@ export function useKeyboardShortcuts({ onToggleSidebar, onToggleCode, onToggleCh
         return;
       }
 
-      if (mod && e.key === "z" && e.shiftKey) {
-        e.preventDefault();
-        redo();
-        return;
-      }
-
       // Sidebar toggle
       if (onToggleSidebar && matchesShortcut(e, sidebarShortcut)) {
         e.preventDefault();
@@ -177,12 +171,18 @@ export function useKeyboardShortcuts({ onToggleSidebar, onToggleCode, onToggleCh
         onToggleChat();
         return;
       }
+
+      if (mod && e.key.toLowerCase() === "z" && e.shiftKey) {
+        e.preventDefault();
+        redo();
+      }
     },
     [saveDiagram, undo, redo, onToggleSidebar, sidebarShortcut, onToggleCode, codeShortcut, onToggleChat, chatShortcut]
   );
 
   useEffect(() => {
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    // Claim editor shortcuts before the canvas's window-level fallback.
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
   }, [handleKeyDown]);
 }

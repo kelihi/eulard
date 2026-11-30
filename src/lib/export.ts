@@ -2,22 +2,56 @@
  * Export the current mermaid diagram as PNG, SVG, or raw code.
  */
 
-import { getMermaidInitConfig, applyMermaidTheme } from "@/lib/mermaid-theme";
+import { canvasSvg } from "./canvas-export";
+
+function previewSvg(root: HTMLElement): SVGSVGElement {
+  const original = root.querySelector("svg");
+  if (!original) throw new Error("Wait for the preview to render before exporting.");
+  // Start with the sanitized preview, including Mermaid and Eulard style rules.
+  const clone = original.cloneNode(true) as SVGSVGElement;
+  const box = original.viewBox.baseVal;
+  if (box.width && box.height) {
+    clone.setAttribute("width", String(Math.ceil(box.width)));
+    clone.setAttribute("height", String(Math.ceil(box.height)));
+    clone.style.maxWidth = "none";
+  }
+  // Standalone documents do not inherit the page's reset or typography.
+  const labels = original.querySelectorAll<HTMLElement>("foreignObject *");
+  clone.querySelectorAll<HTMLElement>("foreignObject *").forEach((element, i) => {
+    const css = getComputedStyle(labels[i]);
+    for (const key of ["margin", "padding", "line-height", "font", "color", "white-space", "box-sizing"]) {
+      element.style.setProperty(key, css.getPropertyValue(key));
+    }
+  });
+  return clone;
+}
 
 export async function exportAsSvg(code: string): Promise<string> {
-  const mermaid = (await import("mermaid")).default;
-  mermaid.initialize(getMermaidInitConfig());
-  const { svg } = await mermaid.render("export-svg", code);
-
-  // Apply theme CSS to the exported SVG
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(svg, "image/svg+xml");
-  const svgEl = doc.querySelector("svg");
-  if (svgEl) {
-    applyMermaidTheme(svgEl);
-    return new XMLSerializer().serializeToString(svgEl);
+  const root = document.querySelector<HTMLElement>("[data-export-canvas], [data-export-preview]");
+  if (!root) throw new Error("Open the diagram preview or visual canvas to export an image.");
+  const canvas = root.hasAttribute("data-export-canvas");
+  const sourceAttribute = canvas ? "data-export-canvas" : "data-export-preview";
+  if (root.getAttribute(sourceAttribute) !== code) {
+    // Chat can request an export immediately after changing the source.
+    await new Promise<void>((resolve, reject) => {
+      const observer = new MutationObserver(() => {
+        if (root.getAttribute(sourceAttribute) !== code) return;
+        observer.disconnect();
+        clearTimeout(timeout);
+        resolve();
+      });
+      const timeout = setTimeout(() => {
+        observer.disconnect();
+        reject(new Error("The current diagram has not rendered. Check the code and try exporting again."));
+      }, 3000);
+      observer.observe(root, { attributes: true, attributeFilter: [sourceAttribute] });
+    });
   }
-  return svg;
+  if (!root.isConnected || root.getAttribute(sourceAttribute) !== code) {
+    throw new Error("The diagram changed during export. Try again.");
+  }
+  const svg = canvas ? canvasSvg(root) : previewSvg(root);
+  return new XMLSerializer().serializeToString(svg);
 }
 
 export async function downloadSvg(code: string, filename: string) {
@@ -29,40 +63,25 @@ export async function downloadSvg(code: string, filename: string) {
 export async function downloadPng(code: string, filename: string) {
   const svg = await exportAsSvg(code);
 
-  // Convert SVG to PNG via canvas
-  const img = new Image();
-  const svgBlob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
-  const url = URL.createObjectURL(svgBlob);
-
-  return new Promise<void>((resolve, reject) => {
-    img.onload = () => {
-      const scale = 2; // 2x for retina
-      const canvas = document.createElement("canvas");
-      canvas.width = img.width * scale;
-      canvas.height = img.height * scale;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        reject(new Error("Could not get canvas context"));
-        return;
-      }
-      ctx.scale(scale, scale);
-      ctx.drawImage(img, 0, 0);
-      canvas.toBlob((blob) => {
-        if (blob) {
-          downloadBlob(blob, `${filename}.png`);
-          resolve();
-        } else {
-          reject(new Error("Could not create PNG blob"));
-        }
-      }, "image/png");
-      URL.revokeObjectURL(url);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("Failed to load SVG for PNG export"));
-    };
-    img.src = url;
-  });
+  // Chrome taints a canvas drawn from a blob SVG with HTML labels. Decode the
+  // same self-contained SVG as a data image and propagate every failure.
+  const image = new Image();
+  image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  await image.decode();
+  const width = image.naturalWidth * 2;
+  const height = image.naturalHeight * 2;
+  if (!width || !height || width > 32767 || height > 32767 || width * height > 64 * 1024 * 1024) {
+    throw new Error("This diagram is too large for PNG. Export an SVG instead.");
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Could not create a canvas for PNG export.");
+  ctx.drawImage(image, 0, 0, width, height);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("Could not create the PNG image.");
+  downloadBlob(blob, `${filename}.png`);
 }
 
 export function downloadMermaidCode(code: string, filename: string) {

@@ -5,7 +5,9 @@ import type {
   GraphSubgraph,
   MermaidNodeType,
   MermaidEdgeType,
+  NodeStyleOverride,
 } from "@/types/graph";
+import { edgeAnnotationKey, edgesByEndpoint } from "./parser/annotations";
 
 // --- Result type ---
 
@@ -13,18 +15,36 @@ export type GraphResult =
   | { ok: true; graph: FlowchartGraph }
   | { ok: false; error: string };
 
+/** Endpoint annotations cannot address one member of a parallel pair. */
+export function parallelEdgeKeys(edges: GraphEdge[]): Set<string> {
+  const seen = new Set<string>();
+  const parallel = new Set<string>();
+  for (const edge of edges) {
+    const key = `${edge.source}->${edge.target}`;
+    if (seen.has(key)) parallel.add(key);
+    seen.add(key);
+  }
+  return parallel;
+}
+
 // --- Input types ---
 
 export interface NodeInput {
   id: string;
   label: string;
   type?: MermaidNodeType;
+  position?: { x: number; y: number };
+  size?: { width: number; height: number };
+  style?: NodeStyleOverride;
 }
 
 export interface NodeUpdate {
   id: string;
   label?: string;
   type?: MermaidNodeType;
+  position?: { x: number; y: number };
+  size?: { width: number; height: number };
+  style?: NodeStyleOverride;
 }
 
 export interface EdgeInput {
@@ -37,6 +57,7 @@ export interface EdgeInput {
 export interface EdgeIdentifier {
   source: string;
   target: string;
+  ordinal?: number;
 }
 
 export interface EdgeUpdate {
@@ -84,7 +105,10 @@ export function applyAddNodes(
     id: n.id,
     label: n.label,
     type: n.type ?? "default",
-    position: { x: 0, y: 0 },
+    position: n.position ?? { x: 0, y: 0 },
+    hasExplicitPosition: n.position !== undefined,
+    size: n.size,
+    style: n.style,
   }));
 
   return {
@@ -120,22 +144,10 @@ export function applyRemoveNodes(
       edges: graph.edges.filter(
         (e) => !removeSet.has(e.source) && !removeSet.has(e.target)
       ),
-      subgraphs: (() => {
-        const updated = graph.subgraphs.map((sg) => ({
-          ...sg,
-          nodeIds: sg.nodeIds.filter((nid) => !removeSet.has(nid)),
-        }));
-        const removedSgIds = new Set(
-          updated.filter((sg) => sg.nodeIds.length === 0).map((sg) => sg.id)
-        );
-        return updated
-          .filter((sg) => sg.nodeIds.length > 0)
-          .map((sg) =>
-            sg.parentSubgraph && removedSgIds.has(sg.parentSubgraph)
-              ? { ...sg, parentSubgraph: undefined }
-              : sg
-          );
-      })(),
+      subgraphs: graph.subgraphs.map((group) => ({
+        ...group,
+        nodeIds: group.nodeIds.filter((id) => !removeSet.has(id)),
+      })),
     },
   };
 }
@@ -169,6 +181,9 @@ export function applyUpdateNodes(
           ...node,
           ...(update.label !== undefined && { label: update.label }),
           ...(update.type !== undefined && { type: update.type }),
+          ...(update.position !== undefined && { position: update.position, hasExplicitPosition: true }),
+          ...(update.size !== undefined && { size: update.size }),
+          ...(update.style !== undefined && { style: { ...node.style, ...update.style } }),
         };
       }),
     },
@@ -217,19 +232,24 @@ export function applyRemoveEdges(
   graph: FlowchartGraph,
   edgePairs: EdgeIdentifier[]
 ): GraphResult {
-  const removeSet = new Set(
-    edgePairs.map((e) => `${e.source}->${e.target}`)
-  );
-
-  const newEdges = graph.edges.filter(
-    (e) => !removeSet.has(`${e.source}->${e.target}`)
-  );
+  const pairs = edgesByEndpoint(graph.edges);
+  const removeSet = new Set<GraphEdge>();
+  for (const { source, target, ordinal } of edgePairs) {
+    const pair = pairs.get(edgeAnnotationKey(source, target)) ?? [];
+    if (ordinal === undefined) {
+      for (const edge of pair) removeSet.add(edge);
+    } else {
+      const edge = pair[ordinal];
+      if (!edge) return { ok: false, error: `No edge matches ${edgeAnnotationKey(source, target, ordinal)}.` };
+      removeSet.add(edge);
+    }
+  }
 
   return {
     ok: true,
     graph: {
       ...graph,
-      edges: newEdges,
+      edges: graph.edges.filter(edge => !removeSet.has(edge)),
     },
   };
 }
