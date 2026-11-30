@@ -361,6 +361,11 @@ export const useDiagramStore = create<DiagramStore>((set, get) => ({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ folderId }),
     });
+    if (!res.ok) {
+      throw new Error(res.status === 404 && folderId
+        ? "This folder is no longer available. Choose another folder."
+        : "Could not create the diagram. Please try again.");
+    }
     const diagram = await res.json();
     set({ diagram, isDirty: false, undoStack: [], redoStack: [], canUndo: false, canRedo: false });
     get().loadDiagrams();
