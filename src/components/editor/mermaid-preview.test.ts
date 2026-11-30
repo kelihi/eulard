@@ -83,6 +83,18 @@ it("targets only missing native properties with preview defaults", () => {
 });
 
 describe("stylesFromCodeAndSidecar", () => {
+  it("preserves legacy width when a unique link's code only overrides color", () => {
+    const edges = [{ start: "A", end: "B", id: "express" }];
+    const source = "flowchart LR\nA express@--> B\n%%@ edge A->B#0 color=teal";
+    const sidecar = JSON.stringify({ edges: { "A->B": { lineThickness: 0, lineColor: "red" } } });
+    const styles = stylesFromCodeAndSidecar(source, sidecar, edges);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.innerHTML = '<path class="flowchart-link" id="express" marker-end="url(#point)"/>';
+    applyStylesToSvg(svg, styles, edges);
+    expect(svg.querySelector("path")!.hasAttribute("data-eulard-no-markers")).toBe(true);
+    expect(styles.edges?.["A->B"]).toEqual({ lineThickness: 0, lineColor: "teal" });
+  });
+
   it("applies unique-edge aliases in source order before resolving the visible width and markers", () => {
     const edges = [{ start: "A", end: "B", id: "express" }];
     const source = ["flowchart LR", "A express@--> B", "%%@ edge A->B#0 width=2 color=teal",

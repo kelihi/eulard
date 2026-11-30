@@ -676,6 +676,19 @@ export function MermaidPreview() {
   );
 }
 
+function mergeObjectStyles<T extends object>(
+  legacy: Record<string, T> = {}, fromCode: Record<string, T> = {}
+): Record<string, T> {
+  const merged = new Map(Object.entries(legacy));
+  for (const [key, fields] of Object.entries(fromCode)) {
+    const inherited = merged.get(key);
+    // Apply code after every legacy key, including another name for the same link.
+    merged.delete(key);
+    merged.set(key, { ...inherited, ...fields });
+  }
+  return Object.fromEntries(merged);
+}
+
 /**
  * Build a DiagramStyles view from legacy sidecar JSON, then layer code
  * annotations on top.
@@ -702,7 +715,7 @@ export function stylesFromCodeAndSidecar(
   return {
     globalNode: { ...result.globalNode, ...codeStyles.globalNode },
     globalEdge: { ...result.globalEdge, ...codeStyles.globalEdge },
-    nodes: { ...result.nodes, ...codeStyles.nodes },
-    edges: { ...result.edges, ...codeStyles.edges },
+    nodes: mergeObjectStyles(result.nodes, codeStyles.nodes),
+    edges: mergeObjectStyles(result.edges, codeStyles.edges),
   };
 }
