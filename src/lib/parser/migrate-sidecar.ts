@@ -1,6 +1,6 @@
 import { mermaidToGraph } from "./mermaid-to-graph";
-import { graphToMermaid } from "./graph-to-mermaid";
-import { serializeAnnotation } from "./annotations";
+import { parseAnnotations, serializeAnnotation, stylesFromCode } from "./annotations";
+import type { Annotation } from "@/types/annotations";
 import type { DiagramStyles } from "@/types/graph";
 
 interface SidecarInputs {
@@ -9,74 +9,50 @@ interface SidecarInputs {
   styleOverrides: string | null;
 }
 
-export function migrateSidecarToCode({
-  code,
-  positions,
-  styleOverrides,
-}: SidecarInputs): string {
+function parseSidecar<T>(json: string | null): T | null {
+  try {
+    return json ? JSON.parse(json) : null;
+  } catch {
+    return null;
+  }
+}
+
+function missingStyle<T extends object>(legacy?: T, current?: T): T | undefined {
+  const missing = Object.entries(legacy ?? {}).filter(([key]) => !(key in (current ?? {})));
+  return missing.length ? Object.fromEntries(missing) as T : undefined;
+}
+
+export function migrateSidecarToCode({ code, positions, styleOverrides }: SidecarInputs): string {
+  if (!positions && !styleOverrides) return code;
   const graph = mermaidToGraph(code);
   if (!graph) return code;
 
-  let mutated = false;
-  const passthrough = [...(graph.passthrough ?? [])];
-
-  if (positions) {
-    try {
-      const map = JSON.parse(positions) as Record<string, { x: number; y: number }>;
-      for (const node of graph.nodes) {
-        const p = map[node.id];
-        if (p && node.position.x === 0 && node.position.y === 0) {
-          node.position = { x: p.x, y: p.y };
-          mutated = true;
-        }
-      }
-    } catch {
-      // ignore invalid JSON
-    }
+  const coords = parseSidecar<Record<string, { x: number; y: number }>>(positions);
+  const legacy = parseSidecar<DiagramStyles>(styleOverrides);
+  const current = stylesFromCode(code);
+  const { annotations } = parseAnnotations(code);
+  const positioned = new Set(annotations.flatMap((ann) =>
+    ann.kind === "node" && ann.position ? [ann.id] : []
+  ));
+  const additions: Annotation[] = [];
+  for (const { id } of graph.nodes) {
+    const point = coords?.[id];
+    const position = point && Number.isFinite(point.x) && Number.isFinite(point.y) && !positioned.has(id)
+      ? point : undefined;
+    const style = missingStyle(legacy?.nodes?.[id], current.nodes?.[id]);
+    if (position || style) additions.push({ kind: "node", id, position, style });
   }
-
-  if (styleOverrides) {
-    try {
-      const styles = JSON.parse(styleOverrides) as DiagramStyles;
-      if (styles.nodes) {
-        for (const [id, ns] of Object.entries(styles.nodes)) {
-          const node = graph.nodes.find((n) => n.id === id);
-          if (node) {
-            node.style = { ...node.style, ...ns };
-            mutated = true;
-          }
-        }
-      }
-      if (styles.edges) {
-        for (const [edgeId, es] of Object.entries(styles.edges)) {
-          const edge = graph.edges.find((e) => e.id === edgeId);
-          if (edge) {
-            edge.style = { ...edge.style, ...es };
-            mutated = true;
-          }
-        }
-      }
-      if (styles.globalNode) {
-        passthrough.push(
-          `    ${serializeAnnotation({ kind: "defaults", scope: "node", style: styles.globalNode })}`
-        );
-        mutated = true;
-      }
-      if (styles.globalEdge) {
-        passthrough.push(
-          `    ${serializeAnnotation({ kind: "defaults", scope: "edge", style: styles.globalEdge })}`
-        );
-        mutated = true;
-      }
-    } catch {
-      // ignore
-    }
+  for (const { id, source, target } of graph.edges) {
+    const edgeKey = `${source}->${target}`;
+    const style = missingStyle(legacy?.edges?.[edgeKey] ?? legacy?.edges?.[id], current.edges?.[edgeKey]);
+    if (style) additions.push({ kind: "edge", source, target, style });
   }
+  const nodeDefaults = missingStyle(legacy?.globalNode, current.globalNode);
+  if (nodeDefaults) additions.push({ kind: "defaults", scope: "node", style: nodeDefaults });
+  const edgeDefaults = missingStyle(legacy?.globalEdge, current.globalEdge);
+  if (edgeDefaults) additions.push({ kind: "defaults", scope: "edge", style: edgeDefaults });
 
-  if (!mutated) return code;
-
-  return graphToMermaid({
-    ...graph,
-    passthrough,
-  });
+  if (!additions.length) return code;
+  const newline = code.includes("\r\n") ? "\r\n" : "\n";
+  return code + newline + additions.map((ann) => `    ${serializeAnnotation(ann)}`).join(newline);
 }

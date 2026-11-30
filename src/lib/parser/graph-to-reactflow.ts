@@ -129,5 +129,48 @@ export function graphToReactFlow(
     } satisfies FlowEdgeData,
   }));
 
-  return { nodes, edges };
+  return { nodes: nestInSubgraphs(nodes, graph.subgraphs), edges };
+}
+
+function nestInSubgraphs(nodes: Node<FlowNodeData>[], subgraphs: FlowchartGraph["subgraphs"]) {
+  if (!subgraphs.length) return nodes;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const groups: Node<FlowNodeData>[] = [];
+  // The parser closes inner subgraphs first. Measure them in absolute space,
+  // then convert all children to React Flow's parent-relative coordinates.
+  for (const group of subgraphs) {
+    const children = [
+      ...group.nodeIds.map((id) => byId.get(id)!),
+      ...groups.filter((node) => node.parentId === group.id),
+    ];
+    const left = Math.min(...children.map((n) => n.position.x)) - 30;
+    const top = Math.min(...children.map((n) => n.position.y)) - 62;
+    const right = Math.max(...children.map((n) => n.position.x + n.width!)) + 30;
+    const bottom = Math.max(...children.map((n) => n.position.y + n.height!)) + 30;
+    const container: Node<FlowNodeData> = {
+      id: group.id,
+      type: "subgraph",
+      parentId: group.parentSubgraph,
+      position: { x: left, y: top },
+      width: Math.max(right - left, estimateNodeSize(group.label).width),
+      height: bottom - top,
+      data: { label: group.label, mermaidType: "subgraph" },
+      selectable: false,
+      connectable: false,
+      zIndex: -1,
+    };
+    byId.set(group.id, container);
+    groups.push(container);
+    for (const child of children) child.parentId = group.id;
+  }
+
+  // React Flow needs parents before children in its node array.
+  return [...groups.reverse(), ...nodes].map((node) => {
+    const parent = node.parentId && byId.get(node.parentId);
+    if (!parent) return node;
+    return { ...node, position: {
+      x: node.position.x - parent.position.x,
+      y: node.position.y - parent.position.y,
+    } };
+  });
 }

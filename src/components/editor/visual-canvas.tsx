@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -19,13 +19,14 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useDiagramStore } from "@/stores/diagram-store";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
-import { graphToReactFlow, estimateNodeSize } from "@/lib/parser/graph-to-reactflow";
+import { graphToReactFlow } from "@/lib/parser/graph-to-reactflow";
 import { graphToMermaid } from "@/lib/parser/graph-to-mermaid";
 import { autoLayout } from "@/lib/parser/auto-layout";
-import { updateGraphPositions } from "@/lib/parser/reactflow-to-graph";
+import { writeCanvasGeometry } from "@/lib/parser/reactflow-to-graph";
 import { customNodeTypes } from "./custom-nodes";
 import { customEdgeTypes } from "./custom-edges";
 import { NodeContextMenu } from "./node-context-menu";
+import { MermaidPreview } from "./mermaid-preview";
 import { CanvasToolbar } from "./canvas-toolbar";
 import type { FlowchartGraph, GraphNode } from "@/types/graph";
 import type { MermaidNodeType } from "@/types/graph";
@@ -37,8 +38,8 @@ interface ContextMenuState {
   y: number;
 }
 
-function generateNodeId(existing: GraphNode[]): string {
-  const used = new Set(existing.map((n) => n.id));
+function generateNodeId(graph: FlowchartGraph): string {
+  const used = new Set([...graph.nodes, ...graph.subgraphs].map((item) => item.id));
   for (let i = 1; i < 1000; i++) {
     const id = `N${i}`;
     if (!used.has(id)) return id;
@@ -47,15 +48,38 @@ function generateNodeId(existing: GraphNode[]): string {
 }
 
 export function VisualCanvas() {
+  const diagramId = useDiagramStore((s) => s.diagram?.id);
+  const code = useDiagramStore((s) => s.diagram?.code ?? "");
+  const graph = useMemo(() => {
+    const parsed = mermaidToGraph(code);
+    if (!parsed) return null;
+    const needsLayout = parsed.nodes.every((node) => node.position.x === 0 && node.position.y === 0);
+    if (!needsLayout) return parsed;
+    try {
+      return autoLayout(parsed);
+    } catch {
+      return null;
+    }
+  }, [code]);
+
+  if (!graph) {
+    return (
+      <div className="flex h-full flex-col">
+        <p className="px-3 py-2 text-sm bg-[var(--muted)]">
+          Read-only preview. Edit this Mermaid syntax in the code editor.
+        </p>
+        <div className="min-h-0 flex-1"><MermaidPreview /></div>
+      </div>
+    );
+  }
   return (
-    <ReactFlowProvider>
-      <VisualCanvasInner />
+    <ReactFlowProvider key={diagramId}>
+      <VisualCanvasInner graph={graph} code={code} />
     </ReactFlowProvider>
   );
 }
 
-function VisualCanvasInner() {
-  const code = useDiagramStore((s) => s.diagram?.code ?? "");
+function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: string }) {
   const setCode = useDiagramStore((s) => s.setCode);
   const syncState = useDiagramStore((s) => s.syncState);
   const setSelectedNodeIds = useDiagramStore((s) => s.setSelectedNodeIds);
@@ -63,10 +87,9 @@ function VisualCanvasInner() {
 
   const [nodes, setNodes] = useState<Node[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
-  const graphRef = useRef<FlowchartGraph | null>(null);
-  const generationRef = useRef(0);
-  const isDraggingRef = useRef(false);
-  const codeFromCanvasRef = useRef<string | null>(null);
+  const graphRef = useRef(graph);
+  const sourceRef = useRef(code);
+  const visibleNodes = useRef<Node[]>([]);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [selection, setSelection] = useState<{
@@ -81,10 +104,8 @@ function VisualCanvasInner() {
   // Sync code back to store from graph
   const syncGraphToCode = useCallback(
     (updatedGraph: FlowchartGraph) => {
-      graphRef.current = updatedGraph;
-      const newCode = graphToMermaid(updatedGraph);
-      codeFromCanvasRef.current = newCode;
-      setCode(newCode);
+      if (useDiagramStore.getState().diagram?.code !== sourceRef.current) return;
+      setCode(graphToMermaid(updatedGraph));
     },
     [setCode]
   );
@@ -92,7 +113,7 @@ function VisualCanvasInner() {
   // Rename node callback — passed into custom nodes via data
   const onRenameNode = useCallback(
     (nodeId: string, newLabel: string) => {
-      if (!graphRef.current) return;
+      if (isLocked) return;
 
       const updatedGraph: FlowchartGraph = {
         ...graphRef.current,
@@ -101,34 +122,14 @@ function VisualCanvasInner() {
         ),
       };
       syncGraphToCode(updatedGraph);
-
-      // Update React Flow nodes directly so the label updates visually
-      setNodes((prev) =>
-        prev.map((n) => {
-          if (n.id !== nodeId) return n;
-          const nodeType = (n.data as { mermaidType?: string }).mermaidType ?? n.type ?? "default";
-          const base = estimateNodeSize(newLabel);
-          let width = base.width;
-          let height = base.height;
-          if (nodeType === "decision") {
-            width = Math.max(120, base.width * 1.6);
-            height = Math.max(80, base.height * 1.6);
-          } else if (nodeType === "circle") {
-            const diameter = Math.max(64, Math.ceil(Math.sqrt(base.width * base.width + base.height * base.height) * 0.75));
-            width = diameter;
-            height = diameter;
-          }
-          return { ...n, width, height, data: { ...n.data, label: newLabel } };
-        })
-      );
     },
-    [syncGraphToCode]
+    [isLocked, syncGraphToCode]
   );
 
   // Edge rename handler — passed into edge data
   const handleRenameEdge = useCallback(
     (edgeId: string, newLabel: string) => {
-      if (!graphRef.current || isLocked) return;
+      if (isLocked) return;
       const updatedGraph: FlowchartGraph = {
         ...graphRef.current,
         edges: graphRef.current.edges.map((e) =>
@@ -136,117 +137,49 @@ function VisualCanvasInner() {
         ),
       };
       syncGraphToCode(updatedGraph);
-      // Also update React Flow edges for immediate visual feedback
-      setEdges((prev) =>
-        prev.map((e) =>
-          e.id === edgeId
-            ? { ...e, data: { ...e.data, edgeLabel: newLabel } }
-            : e
-        )
-      );
     },
     [isLocked, syncGraphToCode]
   );
 
-  // Inject onRenameEdge callback into edge data after edges are set
-  const injectEdgeCallbacks = useCallback(
-    (rawEdges: Edge[]): Edge[] =>
-      rawEdges.map((edge) => ({
+  // Reconcile external edits, undo and canvas commands through the same path.
+  // Keep selection while replacing derived labels, shapes and connections.
+  useLayoutEffect(() => {
+    graphRef.current = graph;
+    sourceRef.current = code;
+    const next = graphToReactFlow(graph, onRenameNode, isLocked);
+    const selectedNodes = new Set(visibleNodes.current.filter((node) => node.selected).map((node) => node.id));
+    visibleNodes.current = next.nodes.map((node) => ({ ...node, selected: selectedNodes.has(node.id) }));
+    setNodes(visibleNodes.current);
+    setEdges((previous) => {
+      const selectedEdges = new Set(previous.filter((edge) => edge.selected).map((edge) => edge.id));
+      return next.edges.map((edge) => ({
         ...edge,
-        data: {
-          ...edge.data,
-          onRenameEdge: handleRenameEdge,
-        },
-      })),
-    [handleRenameEdge]
-  );
+        selected: selectedEdges.has(edge.id),
+        data: { ...edge.data, onRenameEdge: handleRenameEdge },
+      }));
+    });
+  }, [code, graph, onRenameNode, handleRenameEdge, isLocked]);
 
-  // Parse code to graph, then to React Flow — debounced
-  useEffect(() => {
-    // Skip if this code change originated from the canvas
-    if (codeFromCanvasRef.current === code) {
-      codeFromCanvasRef.current = null;
-      return;
-    }
-
-    const generation = ++generationRef.current;
-
-    const timer = setTimeout(() => {
-      if (generation !== generationRef.current) return;
-      if (isDraggingRef.current) return;
-
-      const graph = mermaidToGraph(code);
-      if (!graph) return;
-
-      // Apply auto-layout if nodes have no positions (all at 0,0)
-      const allAtOrigin = graph.nodes.every(
-        (n) => n.position.x === 0 && n.position.y === 0
-      );
-
-      let layoutGraph = allAtOrigin ? autoLayout(graph) : graph;
-
-      if (graphRef.current && !allAtOrigin) {
-        // Preserve previous in-memory positions for existing nodes
-        const prevPositions = new Map(
-          graphRef.current.nodes.map((n) => [n.id, n.position])
-        );
-        layoutGraph = {
-          ...layoutGraph,
-          nodes: layoutGraph.nodes.map((n) => ({
-            ...n,
-            position: prevPositions.get(n.id) ?? n.position,
-          })),
-        };
-      }
-
-      graphRef.current = layoutGraph;
-      const { nodes: newNodes, edges: newEdges } = graphToReactFlow(layoutGraph, onRenameNode, isLocked);
-      setNodes(newNodes);
-      setEdges(injectEdgeCallbacks(newEdges));
-    }, 400);
-
-    return () => clearTimeout(timer);
-  }, [code, onRenameNode, isLocked, injectEdgeCallbacks]);
-
-  // Re-inject edge callbacks when handleRenameEdge changes
-  useEffect(() => {
-    setEdges((prev) => injectEdgeCallbacks(prev));
-  }, [injectEdgeCallbacks]);
+  useEffect(() => () => useDiagramStore.getState().clearSelection(), []);
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
       if (isLocked) return;
+      const next = applyNodeChanges(changes, visibleNodes.current);
+      visibleNodes.current = next;
+      setNodes(next);
 
-      // Track dragging state
-      const hasDragStart = changes.some(
-        (c) => c.type === "position" && c.dragging === true
+      // Initial measurements have no resizing flag. Only a completed user
+      // gesture may change the source, never mounting or measuring the canvas.
+      const dragged = changes.some((change) => change.type === "position" && change.dragging === false);
+      const resized = changes.flatMap((change) =>
+        change.type === "dimensions" && change.resizing === false ? [change.id] : []
       );
-      const hasDragEnd = changes.some(
-        (c) => c.type === "position" && c.dragging === false
-      );
-      const hasResize = changes.some((c) => c.type === "dimensions");
-
-      if (hasDragStart) isDraggingRef.current = true;
-
-      setNodes((prevNodes) => {
-        const updatedNodes = applyNodeChanges(changes, prevNodes);
-
-        if (hasDragEnd) {
-          isDraggingRef.current = false;
-        }
-
-        if ((hasDragEnd || hasResize) && graphRef.current) {
-          const updatedGraph = updateGraphPositions(
-            graphRef.current,
-            updatedNodes
-          );
-          syncGraphToCode(updatedGraph);
-        }
-
-        return updatedNodes;
-      });
+      if ((dragged || resized.length) && useDiagramStore.getState().diagram?.code === sourceRef.current) {
+        setCode(writeCanvasGeometry(sourceRef.current, next, new Set(resized)));
+      }
     },
-    [isLocked, syncGraphToCode]
+    [isLocked, setCode]
   );
 
   const onEdgesChange = useCallback(
@@ -259,7 +192,7 @@ function VisualCanvasInner() {
 
   const onConnect = useCallback(
     (connection: Connection) => {
-      if (isLocked || !graphRef.current) return;
+      if (isLocked) return;
       if (!connection.source || !connection.target) return;
       if (connection.source === connection.target) return;
 
@@ -288,7 +221,7 @@ function VisualCanvasInner() {
   // Context menu handlers
   const onNodeContextMenu = useCallback(
     (event: React.MouseEvent, node: Node) => {
-      if (isLocked) return;
+      if (isLocked || node.type === "subgraph") return;
       event.preventDefault();
       const nodeData = node.data as { label?: string } | undefined;
       setContextMenu({
@@ -305,42 +238,9 @@ function VisualCanvasInner() {
     setContextMenu(null);
   }, []);
 
-  const handleNodeRename = useCallback(
-    (nodeId: string, newLabel: string) => {
-      if (!graphRef.current || isLocked) return;
-      const updatedGraph: FlowchartGraph = {
-        ...graphRef.current,
-        nodes: graphRef.current.nodes.map((n) =>
-          n.id === nodeId ? { ...n, label: newLabel } : n
-        ),
-      };
-      syncGraphToCode(updatedGraph);
-      // Also update React Flow nodes for immediate visual feedback
-      setNodes((prev) =>
-        prev.map((n) => {
-          if (n.id !== nodeId) return n;
-          const nodeType = (n.data as { mermaidType?: string }).mermaidType ?? n.type ?? "default";
-          const base = estimateNodeSize(newLabel);
-          let width = base.width;
-          let height = base.height;
-          if (nodeType === "decision") {
-            width = Math.max(120, base.width * 1.6);
-            height = Math.max(80, base.height * 1.6);
-          } else if (nodeType === "circle") {
-            const diameter = Math.max(64, Math.ceil(Math.sqrt(base.width * base.width + base.height * base.height) * 0.75));
-            width = diameter;
-            height = diameter;
-          }
-          return { ...n, width, height, data: { ...n.data, label: newLabel } };
-        })
-      );
-    },
-    [isLocked, syncGraphToCode]
-  );
-
   const handleNodeDelete = useCallback(
     (nodeId: string) => {
-      if (!graphRef.current || isLocked) return;
+      if (isLocked) return;
       const updatedGraph: FlowchartGraph = {
         ...graphRef.current,
         nodes: graphRef.current.nodes.filter((n) => n.id !== nodeId),
@@ -349,11 +249,6 @@ function VisualCanvasInner() {
         ),
       };
       syncGraphToCode(updatedGraph);
-      // Update React Flow state immediately
-      setNodes((prev) => prev.filter((n) => n.id !== nodeId));
-      setEdges((prev) =>
-        prev.filter((e) => e.source !== nodeId && e.target !== nodeId)
-      );
       setSelection({ nodeId: null, edgeId: null });
       setSelectedNodeIds([]);
       setSelectedEdgeIds([]);
@@ -363,7 +258,7 @@ function VisualCanvasInner() {
 
   const handleNodeChangeShape = useCallback(
     (nodeId: string, newType: MermaidNodeType) => {
-      if (!graphRef.current || isLocked) return;
+      if (isLocked) return;
       const updatedGraph: FlowchartGraph = {
         ...graphRef.current,
         nodes: graphRef.current.nodes.map((n) =>
@@ -371,21 +266,13 @@ function VisualCanvasInner() {
         ),
       };
       syncGraphToCode(updatedGraph);
-      // Update React Flow nodes for immediate visual feedback
-      setNodes((prev) =>
-        prev.map((n) =>
-          n.id === nodeId
-            ? { ...n, type: newType, data: { ...n.data, mermaidType: newType } }
-            : n
-        )
-      );
     },
     [isLocked, syncGraphToCode]
   );
 
   const handleNodeSetColor = useCallback(
     (nodeId: string, fill: string | null, stroke: string | null) => {
-      if (!graphRef.current || isLocked) return;
+      if (isLocked) return;
       const updated: FlowchartGraph = {
         ...graphRef.current,
         nodes: graphRef.current.nodes.map((n) => {
@@ -407,10 +294,10 @@ function VisualCanvasInner() {
 
   const handleDuplicate = useCallback(
     (id: string) => {
-      if (!graphRef.current || isLocked) return;
+      if (isLocked) return;
       const original = graphRef.current.nodes.find((n) => n.id === id);
       if (!original) return;
-      const newId = generateNodeId(graphRef.current.nodes);
+      const newId = generateNodeId(graphRef.current);
       const updated: FlowchartGraph = {
         ...graphRef.current,
         nodes: [
@@ -433,13 +320,12 @@ function VisualCanvasInner() {
 
   const handleEdgeDelete = useCallback(
     (edgeId: string) => {
-      if (!graphRef.current || isLocked) return;
+      if (isLocked) return;
       const updated: FlowchartGraph = {
         ...graphRef.current,
         edges: graphRef.current.edges.filter((e) => e.id !== edgeId),
       };
       syncGraphToCode(updated);
-      setEdges((prev) => prev.filter((e) => e.id !== edgeId));
       setSelection((prev) =>
         prev.edgeId === edgeId ? { ...prev, edgeId: null } : prev
       );
@@ -468,12 +354,12 @@ function VisualCanvasInner() {
 
   // Add a default node at the current canvas viewport center
   const addNodeAtCenter = useCallback(() => {
-    if (!graphRef.current || isLocked) return;
+    if (isLocked) return;
     const center = screenToFlowPosition({
       x: window.innerWidth / 2,
       y: window.innerHeight / 2,
     });
-    const id = generateNodeId(graphRef.current.nodes);
+    const id = generateNodeId(graphRef.current);
     const updated: FlowchartGraph = {
       ...graphRef.current,
       nodes: [
@@ -543,9 +429,9 @@ function VisualCanvasInner() {
     (event: React.MouseEvent) => {
       const target = event.target as HTMLElement;
       if (!target.classList.contains("react-flow__pane")) return;
-      if (isLocked || !graphRef.current) return;
+      if (isLocked) return;
       const pos = screenToFlowPosition({ x: event.clientX, y: event.clientY });
-      const newId = generateNodeId(graphRef.current.nodes);
+      const newId = generateNodeId(graphRef.current);
       const newNode: GraphNode = {
         id: newId,
         label: newId,
@@ -565,8 +451,8 @@ function VisualCanvasInner() {
     <div className="h-full w-full relative">
       <CanvasToolbar
         onAddNode={(shape) => {
-          if (!graphRef.current) return;
-          const id = generateNodeId(graphRef.current.nodes);
+          if (isLocked) return;
+          const id = generateNodeId(graphRef.current);
           const center = screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
           const updated: FlowchartGraph = {
             ...graphRef.current,
@@ -602,6 +488,7 @@ function VisualCanvasInner() {
         onSelectionChange={onSelectionChange}
         nodeTypes={customNodeTypes}
         edgeTypes={customEdgeTypes}
+        deleteKeyCode={null}
         fitView
         nodesDraggable={!isLocked}
         nodesConnectable={!isLocked}
@@ -622,7 +509,7 @@ function VisualCanvasInner() {
           nodeLabel={contextMenu.nodeLabel}
           x={contextMenu.x}
           y={contextMenu.y}
-          onRename={handleNodeRename}
+          onRename={onRenameNode}
           onDelete={handleNodeDelete}
           onChangeShape={handleNodeChangeShape}
           onSetColor={handleNodeSetColor}
