@@ -31,6 +31,18 @@ describe("graphToReactFlow", () => {
     ]);
   });
 
+  it("respects native CSS priority per property before resolving link specificity", () => {
+    const graph = mermaidToGraph([
+      "flowchart LR", "A --> B --> C",
+      "linkStyle default stroke-width:7px !important,stroke:teal",
+      "linkStyle 0 stroke-width:2px,stroke:blue !important,stroke:gray",
+      "linkStyle 1 stroke-width:4px !important",
+    ].join("\n"))!;
+    expect(graphToReactFlow(graph).edges.map((e) => e.style)).toEqual([
+      { stroke: "blue", strokeWidth: 7 }, { stroke: "teal", strokeWidth: 4 },
+    ]);
+  });
+
   it("layers global defaults beneath per-node and per-edge styles", () => {
     const graph: FlowchartGraph = {
       diagramType: "flowchart",
