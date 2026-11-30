@@ -402,9 +402,11 @@ function quoteIfNeeded(value: string): string {
  * mermaid-preview, but without the legacy sidecar input — used by the style
  * panel to read the current per-object and global styles directly from code.
  */
-export function stylesFromCode(code: string): DiagramStyles {
+export function stylesFromCode(code: string, edgePairs: readonly string[] = []): DiagramStyles {
   const result: DiagramStyles = {};
   const { annotations } = parseAnnotations(code);
+  const counts = new Map<string, number>();
+  for (const pair of edgePairs) counts.set(pair, (counts.get(pair) ?? 0) + 1);
   for (const ann of annotations) {
     if (ann.kind === "defaults" && ann.scope === "node") {
       result.globalNode = {
@@ -422,7 +424,11 @@ export function stylesFromCode(code: string): DiagramStyles {
         [ann.id]: { ...result.nodes?.[ann.id], ...ann.style },
       };
     } else if (ann.kind === "edge" && ann.style) {
-      const edgeKey = edgeAnnotationKey(ann.source, ann.target, ann.ordinal);
+      const pair = edgeAnnotationKey(ann.source, ann.target);
+      // A unique connection and its zeroth occurrence are the same object.
+      // Merge its fields in directive order, before grouping them by key.
+      const edgeKey = ann.ordinal === 0 && counts.get(pair) === 1
+        ? pair : edgeAnnotationKey(ann.source, ann.target, ann.ordinal);
       result.edges = {
         ...result.edges,
         [edgeKey]: { ...result.edges?.[edgeKey], ...ann.style },

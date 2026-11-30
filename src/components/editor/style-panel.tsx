@@ -4,7 +4,7 @@ import { useState, useCallback, useMemo } from "react";
 import { useDiagramStore } from "@/stores/diagram-store";
 import { mermaidToGraph } from "@/lib/parser/mermaid-to-graph";
 import { parallelEdgeKeys } from "@/lib/graph-operations";
-import { stylesFromCode } from "@/lib/parser/annotations";
+import { edgeAnnotationKey, stylesFromCode } from "@/lib/parser/annotations";
 import type {
   NodeStyleOverride,
   EdgeStyleOverride,
@@ -362,7 +362,9 @@ export function StylePanel({
   // Re-runs whenever `code` changes, so the panel stays in sync with edits
   // made elsewhere (canvas color picker, AI tools, manual code edits).
   const diagramGraph = useMemo(() => mermaidToGraph(code), [code]);
-  const styles = useMemo(() => stylesFromCode(code), [code]);
+  const styles = useMemo(() => stylesFromCode(
+    code, diagramGraph?.edges.map(edge => edgeAnnotationKey(edge.source, edge.target))
+  ), [code, diagramGraph]);
   const graphLabels = useMemo(() => {
     return {
       nodeLabels: Object.fromEntries(

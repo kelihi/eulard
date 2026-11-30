@@ -34,6 +34,19 @@ it("opening a unique link's controls with defaults preserves its native paint an
   expect(screen.getByTitle("Remove style override")).toBeTruthy();
 });
 
+it("edits an existing #0 override on a unique connection without discarding other fields", () => {
+  const code = source + "\n%%@ edge A->B#0 color=teal width=4 fontSize=18 custom=keep";
+  useDiagramStore.setState({ diagram: { ...store().diagram!, code } });
+  render(<StylePanel selectedEdgeId="e0" />);
+  expect(screen.queryByRole("button", { name: '+ Style edge "A → B"' })).toBeNull();
+  const label = screen.getAllByText("Line Color", { exact: true }).at(-1)!;
+  const input = label.parentElement!.querySelector<HTMLInputElement>('input[type=text]')!;
+  expect(input.value).toBe("teal");
+  fireEvent.change(input, { target: { value: "navy" } });
+  expect(store().getCodeStyles().edges).toEqual({ "A->B": { lineColor: "navy", lineThickness: 4, fontSize: 18 } });
+  expect(store().diagram?.code).toContain("custom=keep");
+});
+
 it.each([
   { kind: "node", selection: { selectedNodeId: "A" }, add: '+ Style "A"', field: "Border" },
   { kind: "edge", selection: { selectedEdgeId: "e0" }, add: '+ Style edge "A → B"', field: "Line Color" },
