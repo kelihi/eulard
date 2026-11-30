@@ -92,6 +92,7 @@ export function applyAddNodes(
     label: n.label,
     type: n.type ?? "default",
     position: n.position ?? { x: 0, y: 0 },
+    hasExplicitPosition: n.position !== undefined,
     size: n.size,
     style: n.style,
   }));
@@ -166,7 +167,7 @@ export function applyUpdateNodes(
           ...node,
           ...(update.label !== undefined && { label: update.label }),
           ...(update.type !== undefined && { type: update.type }),
-          ...(update.position !== undefined && { position: update.position }),
+          ...(update.position !== undefined && { position: update.position, hasExplicitPosition: true }),
           ...(update.size !== undefined && { size: update.size }),
           ...(update.style !== undefined && { style: { ...node.style, ...update.style } }),
         };

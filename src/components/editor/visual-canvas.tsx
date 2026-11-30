@@ -330,6 +330,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
             ...original,
             id: newId,
             label: newId,
+            hasExplicitPosition: true,
             position: {
               x: original.position.x + 40,
               y: original.position.y + 40,
@@ -392,6 +393,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
           id,
           label: id,
           type: "default",
+          hasExplicitPosition: true,
           position: { x: Math.round(center.x), y: Math.round(center.y) },
         },
       ],
@@ -460,6 +462,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
         id: newId,
         label: newId,
         type: "default",
+        hasExplicitPosition: true,
         position: { x: Math.round(pos.x), y: Math.round(pos.y) },
       };
       const updatedGraph: FlowchartGraph = {
@@ -482,7 +485,7 @@ function VisualCanvasInner({ graph, code }: { graph: FlowchartGraph; code: strin
             ...graphRef.current,
             nodes: [
               ...graphRef.current.nodes,
-              { id, label: id, type: shape, position: { x: Math.round(center.x), y: Math.round(center.y) } },
+              { id, label: id, type: shape, hasExplicitPosition: true, position: { x: Math.round(center.x), y: Math.round(center.y) } },
             ],
           };
           syncGraphToCode(updated);
