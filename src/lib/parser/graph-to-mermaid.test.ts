@@ -126,8 +126,6 @@ describe("graphToMermaid — annotation emission", () => {
   });
 });
 
-import { mermaidToGraph } from "./mermaid-to-graph";
-
 describe("graphToMermaid → mermaidToGraph round trip", () => {
   it("preserves position, size, and style across a full round trip", () => {
     const g: FlowchartGraph = {
