@@ -32,6 +32,9 @@ async function connect(key) {
 }
 
 let path;
+let folderId;
+let markerId;
+let fixtureOwner = owner;
 try {
   const call = await connect(owner);
   assert.deepEqual((await clients[0].listTools()).tools.map(t => t.name).sort(),
@@ -76,8 +79,31 @@ try {
   assert.equal(legacy.status, 200);
   assert.notEqual((await legacy.json()).revision, revision);
   assert.ok((await call("edit_diagram", { id, baseRevision: revision, code: "x".repeat(50001) })).isError);
-  console.log("Passed discovery, auth, CRUD reads/writes, source export, permissions, concurrent saves, recovery and input bounds.");
+
+  // A direct share can survive a folder transfer. The second matching diagram
+  // forces pagination across the owner and direct-share visibility paths.
+  folderId = (await (await api(owner, "POST", "folders", { name: title })).json()).id;
+  assert.ok(folderId);
+  assert.equal((await api(owner, "PUT", path, { folderId })).status, 200);
+  assert.equal((await api(owner, "POST", `folders/${folderId}/shares`, { email: peer.email })).status, 201);
+  const shared = (await callViewer("find_diagrams", { title, limit: 1 })).structuredContent;
+  assert.deepEqual([shared.items[0].id, shared.items[0].permission, shared.nextOffset], [id, "view", null]);
+  assert.equal((await api(owner, "PUT", `folders/${folderId}/shares`, { newOwnerId: peer.id })).status, 200);
+  fixtureOwner = viewer;
+  markerId = (await callViewer("create_diagram", { title: title + " marker" })).structuredContent.id;
+  assert.ok(markerId);
+  const first = (await callViewer("find_diagrams", { title, limit: 1 })).structuredContent;
+  assert.equal(first.nextOffset, 1);
+  const second = (await callViewer("find_diagrams", { title, limit: 1, offset: first.nextOffset })).structuredContent;
+  assert.equal(second.nextOffset, null);
+  const items = [...first.items, ...second.items];
+  assert.deepEqual(items.map(item => item.id).sort(), [id, markerId].sort());
+  const transferred = items.find(item => item.id === id);
+  assert.deepEqual([transferred.permission, transferred.folderId], ["owner", folderId]);
+  console.log("Passed discovery, transfer pagination, auth, CRUD reads/writes, source export, permissions, concurrent saves, recovery and input bounds.");
 } finally {
-  if (path) await api(owner, "DELETE", path);
+  if (markerId) await api(viewer, "DELETE", "diagrams/" + markerId);
+  if (path) await api(fixtureOwner, "DELETE", path);
+  if (folderId) await api(fixtureOwner, "DELETE", "folders", { id: folderId });
   await Promise.all(clients.map(client => client.close()));
 }

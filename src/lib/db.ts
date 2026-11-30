@@ -505,6 +505,7 @@ export async function listDiagrams(userId: string, userEmail?: string, page?: { 
      JOIN diagram_shares ds ON ds.diagram_id = d.id
      JOIN users u ON u.id = d.user_id
      WHERE ds.shared_with_user_id = $1
+       AND d.user_id != $1
      UNION ALL
      SELECT d.id, d.title, d.folder_id AS "folderId", d.updated_at AS "updatedAt",
             TRUE AS "isShared", fs.permission, u.email AS "ownerEmail", d.org_shared AS "orgShared"
