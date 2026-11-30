@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { hash } from "bcryptjs";
 import { requireAdminFromRequest } from "@/lib/auth";
-import { listUsers, createUser, deleteUser, getUserByEmail } from "@/lib/db";
+import { listUsers, provisionPasswordUser, deleteUser } from "@/lib/db";
 import { generateId } from "@/lib/utils";
 import { logger } from "@/lib/logger";
 
@@ -43,19 +43,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: parsed.error.message }, { status: 400 });
     }
 
-    const existing = await getUserByEmail(parsed.data.email);
-    if (existing) {
-      log.done(409, "user already exists", { userId: admin.id });
-      return NextResponse.json({ error: "User with this email already exists" }, { status: 409 });
-    }
-
     const passwordHash = await hash(parsed.data.password, 12);
-    const user = await createUser(
+    const user = await provisionPasswordUser(
       generateId(),
       parsed.data.email,
       parsed.data.name,
       passwordHash
     );
+    if (!user) {
+      log.done(409, "user already active", { userId: admin.id });
+      return NextResponse.json({ error: "User with this email already exists" }, { status: 409 });
+    }
 
     log.done(201, `created user ${parsed.data.email}`, { userId: admin.id });
     return NextResponse.json(user, { status: 201 });

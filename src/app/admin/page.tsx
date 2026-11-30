@@ -101,7 +101,7 @@ export default function AdminPage() {
       });
 
       if (res.ok) {
-        setMessage({ type: "success", text: `User ${inviteEmail} invited successfully.` });
+        setMessage({ type: "success", text: `Password access is ready for ${inviteEmail}.` });
         setInviteEmail("");
         setInviteName("");
         setInvitePassword("");
@@ -269,8 +269,12 @@ export default function AdminPage() {
         <div className="border border-[var(--border)] rounded-xl p-6 mb-8">
           <h2 className="text-base font-semibold mb-4 flex items-center gap-2">
             <Plus className="w-4 h-4" />
-            Invite New User
+            Set up password access
           </h2>
+          <p className="mb-4 text-sm text-[var(--muted-foreground)]">
+            Use this form for new users and pending shares. Verify the recipient and deliver
+            the password privately to them.
+          </p>
           <form onSubmit={handleInvite} className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -296,14 +300,14 @@ export default function AdminPage() {
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Temporary Password *</label>
-              <input
-                type="text"
+                <label className="block text-xs font-medium mb-1">Password *</label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
                 value={invitePassword}
                 onChange={(e) => setInvitePassword(e.target.value)}
                 required
                 className="w-full px-3 py-2 text-sm rounded-lg border border-[var(--border)] bg-[var(--background)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)] font-mono"
-                placeholder="temporary-password"
               />
             </div>
             <button
@@ -311,7 +315,7 @@ export default function AdminPage() {
               disabled={inviting}
               className="px-4 py-2 text-sm font-medium bg-[var(--primary)] text-[var(--primary-foreground)] rounded-lg hover:opacity-90 disabled:opacity-50 transition-opacity"
             >
-              {inviting ? "Inviting..." : "Invite User"}
+              {inviting ? "Saving..." : "Set up access"}
             </button>
           </form>
         </div>

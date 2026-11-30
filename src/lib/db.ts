@@ -2,6 +2,7 @@ import pg from "pg";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { GOOGLE_ONLY, PENDING_INVITE } from "@/lib/sign-in-policy";
 
 const { Pool } = pg;
 
@@ -72,6 +73,8 @@ export async function initializeDatabase(): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+
+  await query("ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0");
 
   await query(`
     CREATE TABLE IF NOT EXISTS folders (
@@ -248,6 +251,7 @@ export interface UserRow {
   email: string;
   name: string;
   password_hash: string;
+  session_version?: number;
   role: string;
   created_at: string;
   updated_at: string;
@@ -255,14 +259,14 @@ export interface UserRow {
 
 export async function getUserByEmail(email: string) {
   return queryOne<UserRow>(
-    "SELECT id, email, name, password_hash, role, created_at, updated_at FROM users WHERE LOWER(email) = LOWER($1)",
+    "SELECT * FROM users WHERE LOWER(email) = LOWER($1)",
     [email.toLowerCase().trim()]
   );
 }
 
 export async function getUserById(id: string) {
   return queryOne<UserRow>(
-    "SELECT id, email, name, password_hash, role, created_at, updated_at FROM users WHERE id = $1",
+    "SELECT * FROM users WHERE id = $1",
     [id]
   );
 }
@@ -285,6 +289,40 @@ export async function createUser(
 export async function listUsers() {
   return query<UserRow>(
     "SELECT id, email, name, role, created_at, updated_at FROM users ORDER BY created_at ASC"
+  );
+}
+
+export async function insertPendingRecipient(id: string, email: string) {
+  const inserted = await queryOne(
+    `INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (email) DO NOTHING RETURNING id`,
+    [id, email, email.split("@")[0], PENDING_INVITE]
+  );
+  return inserted !== null;
+}
+
+// Match the stored spelling for accounts created before email normalization.
+const existingOrNormalizedEmail = "COALESCE((SELECT email FROM users WHERE LOWER(email) = $2), $2)";
+
+// Existing credentials and OAuth-only accounts cannot be overwritten by provisioning.
+export async function provisionPasswordUser(id: string, email: string, name: string, passwordHash: string) {
+  return queryOne<Pick<UserRow, "id" | "email" | "name" | "role" | "created_at" | "updated_at">>(
+    `INSERT INTO users (id, email, name, password_hash) VALUES ($1, ${existingOrNormalizedEmail}, $3, $4)
+     ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name,
+       password_hash = EXCLUDED.password_hash, updated_at = NOW()
+     WHERE users.password_hash = $5
+     RETURNING id, email, name, role, created_at, updated_at`,
+    [id, email.toLowerCase().trim(), name, passwordHash, PENDING_INVITE]
+  );
+}
+
+export async function recordGoogleSignIn(id: string, email: string, name: string) {
+  await query(
+    `INSERT INTO users (id, email, name, password_hash) VALUES ($1, ${existingOrNormalizedEmail}, $3, $4)
+     ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name,
+       password_hash = CASE WHEN users.password_hash = $5 THEN $4 ELSE users.password_hash END,
+       updated_at = NOW()`,
+    [id, email, name, GOOGLE_ONLY, PENDING_INVITE]
   );
 }
 
@@ -419,21 +457,29 @@ export async function deleteFolder(id: string, userId: string) {
   await query("DELETE FROM folders WHERE id = $1 AND user_id = $2", [id, userId]);
 }
 
-export async function transferFolderOwnership(folderId: string, newOwnerId: string) {
-  await query(
-    "UPDATE folders SET user_id = $1, updated_at = NOW() WHERE id = $2",
-    [newOwnerId, folderId]
-  );
-  // Transfer ownership of diagrams inside the folder to the new owner
-  await query(
-    "UPDATE diagrams SET user_id = $1 WHERE folder_id = $2",
-    [newOwnerId, folderId]
-  );
-  // Remove stale folder_shares entry for the new owner (they're now the owner)
-  await query(
-    "DELETE FROM folder_shares WHERE folder_id = $1 AND shared_with_user_id = $2",
-    [folderId, newOwnerId]
-  );
+export async function transferFolderOwnership(folderId: string, ownerId: string, newOwnerId: string) {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const changed = await client.query(
+      "UPDATE folders SET user_id = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2",
+      [folderId, ownerId, newOwnerId]
+    );
+    if (changed.rowCount) {
+      await client.query(
+        "UPDATE diagrams SET user_id = $3 WHERE folder_id = $1 AND user_id = $2",
+        [folderId, ownerId, newOwnerId]
+      );
+      await client.query("DELETE FROM folder_shares WHERE folder_id = $1 AND shared_with_user_id = $2", [folderId, newOwnerId]);
+    }
+    await client.query("COMMIT");
+    return changed.rowCount === 1;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 // --- Diagrams ---
@@ -529,11 +575,14 @@ export async function createDiagram(
   userId: string,
   folderId?: string
 ) {
-  await query(
-    "INSERT INTO diagrams (id, title, code, user_id, folder_id) VALUES ($1, $2, $3, $4, $5)",
+  const inserted = await queryOne(
+    `INSERT INTO diagrams (id, title, code, user_id, folder_id)
+     SELECT $1, $2, $3, $4, $5 WHERE $5::text IS NULL OR EXISTS (
+       SELECT 1 FROM folders WHERE id = $5 AND user_id = $4 FOR SHARE
+     ) RETURNING id`,
     [id, title, code, userId, folderId ?? null]
   );
-  return getDiagram(id);
+  return inserted ? getDiagram(id) : null;
 }
 
 type DiagramChanges = Partial<Pick<DiagramRow, "title" | "code" | "positions" | "styleOverrides" | "folderId" | "orgShared">>;
@@ -550,6 +599,10 @@ export async function updateDiagram(
 ) {
   await ensureRecoverySchema();
   return inTransaction(async client => {
+    // Match the folder-then-diagram lock order of folder transfers.
+    const destination = changes.folderId != null && await client.query(
+      "SELECT 1 FROM folders WHERE id = $1 AND user_id = $2 FOR SHARE", [changes.folderId, user.id]
+    );
     const { rows: [row] } = await client.query<DiagramRow>(
       `SELECT ${diagramColumns} FROM diagrams WHERE id = $1 FOR UPDATE`, [id]
     );
@@ -558,6 +611,13 @@ export async function updateDiagram(
     if (permission === "view") return { status: 403, body: { error: "View-only access" } };
     if (changes.orgShared !== undefined && permission !== "owner") {
       return { status: 403, body: { error: "Only the owner can change organization sharing" } };
+    }
+
+    if (changes.folderId !== undefined && permission !== "owner") {
+      return { status: 403, body: { error: "Only the owner can move this diagram" } };
+    }
+    if (destination && !destination.rowCount) {
+      return { status: 404, body: { error: "Diagram or destination folder unavailable" } };
     }
 
     const current = withRevision(row);
@@ -710,15 +770,16 @@ export async function listDiagramShares(diagramId: string) {
 export async function shareDiagram(
   id: string,
   diagramId: string,
+  ownerId: string,
   sharedWithUserId: string,
   permission: string
 ) {
-  await query(
+  return queryOne(
     `INSERT INTO diagram_shares (id, diagram_id, shared_with_user_id, permission)
-     VALUES ($1, $2, $3, $4)
+     SELECT $1, id, $3, $4 FROM diagrams WHERE id = $2 AND user_id = $5 FOR SHARE
      ON CONFLICT (diagram_id, shared_with_user_id)
-     DO UPDATE SET permission = $4`,
-    [id, diagramId, sharedWithUserId, permission]
+     DO UPDATE SET permission = $4 RETURNING id`,
+    [id, diagramId, sharedWithUserId, permission, ownerId]
   );
 }
 
@@ -749,15 +810,16 @@ export async function listFolderShares(folderId: string) {
 export async function shareFolder(
   id: string,
   folderId: string,
+  ownerId: string,
   sharedWithUserId: string,
   permission: string
 ) {
-  await query(
+  return queryOne(
     `INSERT INTO folder_shares (id, folder_id, shared_with_user_id, permission)
-     VALUES ($1, $2, $3, $4)
+     SELECT $1, id, $3, $4 FROM folders WHERE id = $2 AND user_id = $5 FOR SHARE
      ON CONFLICT (folder_id, shared_with_user_id)
-     DO UPDATE SET permission = $4`,
-    [id, folderId, sharedWithUserId, permission]
+     DO UPDATE SET permission = $4 RETURNING id`,
+    [id, folderId, sharedWithUserId, permission, ownerId]
   );
 }
 
@@ -928,15 +990,19 @@ export interface ApiKeyRow {
 export async function createApiKey(
   id: string,
   userId: string,
+  sessionVersion: number,
   name: string,
   keyHash: string,
   keyPrefix: string,
   expiresAt?: string | null
 ) {
-  await query(
+  // Serialize issuance against targeted guest recovery. The JSON field lookup also
+  // accepts older databases until the idempotent initialization has added the column.
+  return queryOne(
     `INSERT INTO api_keys (id, user_id, name, key_hash, key_prefix, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [id, userId, name, keyHash, keyPrefix, expiresAt ?? null]
+     SELECT $1, id, $3, $4, $5, $6 FROM users u WHERE id = $2
+     AND COALESCE((to_jsonb(u)->>'session_version')::int, 0) = $7 FOR SHARE RETURNING id`,
+    [id, userId, name, keyHash, keyPrefix, expiresAt ?? null, sessionVersion]
   );
 }
 
@@ -954,14 +1020,15 @@ export async function listApiKeys(userId: string) {
 export async function getApiKeyByHash(keyHash: string) {
   return queryOne<{
     id: string;
-    userId: string;
+    keyId: string;
+    email: string;
     name: string;
-    revokedAt: string | null;
-    expiresAt: string | null;
+    role: string;
+    sessionVersion: number;
   }>(
-    `SELECT id, user_id AS "userId", name,
-            revoked_at AS "revokedAt", expires_at AS "expiresAt"
-     FROM api_keys
+    `SELECT k.id AS "keyId", u.id, u.name, u.email, u.role,
+            COALESCE((to_jsonb(u)->>'session_version')::int, 0) AS "sessionVersion"
+     FROM api_keys k JOIN users u ON u.id = k.user_id
      WHERE key_hash = $1
        AND revoked_at IS NULL
        AND (expires_at IS NULL OR expires_at > NOW())`,

@@ -43,7 +43,8 @@ export default function LoginPage() {
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold tracking-tight">Eulard</h1>
           <p className="text-sm text-[var(--muted-foreground)] mt-2">
-            Sign in to your account
+            Sign in to your account using the shared email address. If you need
+            password access, contact your Eulard administrator.
           </p>
         </div>
 

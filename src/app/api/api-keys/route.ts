@@ -50,14 +50,16 @@ export async function POST(request: Request) {
     const keyHash = createHash("sha256").update(rawKey).digest("hex");
     const keyPrefix = rawKey.slice(0, 8);
 
-    await createApiKey(
+    const created = await createApiKey(
       id,
       user.id,
+      user.sessionVersion ?? 0,
       parsed.data.name,
       keyHash,
       keyPrefix,
       parsed.data.expiresAt
     );
+    if (!created) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     log.done(201, `created API key ${keyPrefix}...`, { userId: user.id });
     return NextResponse.json(

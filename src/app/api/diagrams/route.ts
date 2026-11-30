@@ -72,6 +72,7 @@ export async function POST(request: Request) {
       user.id,
       parsed.data.folderId
     );
+    if (!diagram) return NextResponse.json({ error: "Destination folder unavailable" }, { status: 404 });
     log.done(201, `created diagram ${id}`, { userId: user.id });
     return NextResponse.json(diagram, { status: 201 });
   } catch (err) {
