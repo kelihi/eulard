@@ -461,6 +461,14 @@ export async function transferFolderOwnership(folderId: string, ownerId: string,
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
+    const recipient = await client.query<{ pending: boolean }>(
+      "SELECT password_hash = $2 AS pending FROM users WHERE id = $1 FOR SHARE",
+      [newOwnerId, PENDING_INVITE]
+    );
+    if (!recipient.rows.length || recipient.rows[0].pending) {
+      await client.query("ROLLBACK");
+      return recipient.rows.length ? "recipient-pending" : "recipient-missing";
+    }
     const changed = await client.query(
       "UPDATE folders SET user_id = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2",
       [folderId, ownerId, newOwnerId]
@@ -473,7 +481,7 @@ export async function transferFolderOwnership(folderId: string, ownerId: string,
       await client.query("DELETE FROM folder_shares WHERE folder_id = $1 AND shared_with_user_id = $2", [folderId, newOwnerId]);
     }
     await client.query("COMMIT");
-    return changed.rowCount === 1;
+    return changed.rowCount === 1 ? "transferred" : "not-owner";
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
