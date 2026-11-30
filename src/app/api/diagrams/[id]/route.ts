@@ -25,7 +25,7 @@ export async function GET(
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 
-    const diagram = await getDiagram(id);
+    const diagram = access.diagram;
     log.done(200, "fetched diagram", { userId: user.id });
     return NextResponse.json({ ...diagram, permission: access.permission });
   } catch (err) {
@@ -35,6 +35,7 @@ export async function GET(
 }
 
 const updateSchema = z.object({
+  baseRevision: z.string().min(1).max(128).optional(),
   title: z.string().min(1).max(200).optional(),
   code: z.string().max(50000).optional(),
   positions: z.string().max(100000).nullable().optional(),
@@ -57,19 +58,7 @@ export async function PUT(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const access = await canAccessDiagram(id, user.id, user.email);
-
-    if (!access.access) {
-      log.done(404, "not found or no access", { userId: user.id });
-      return NextResponse.json({ error: "Not found" }, { status: 404 });
-    }
-
-    if (access.permission === "view") {
-      log.done(403, "view-only access", { userId: user.id });
-      return NextResponse.json({ error: "View-only access" }, { status: 403 });
-    }
-
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
     const parsed = updateSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -77,19 +66,10 @@ export async function PUT(
       return NextResponse.json({ error: parsed.error.message }, { status: 400 });
     }
 
-    // Only owner can change org sharing
-    if (parsed.data.orgShared !== undefined && access.permission !== "owner") {
-      log.done(403, "only owner can change org sharing", { userId: user.id });
-      return NextResponse.json({ error: "Only the owner can change organization sharing" }, { status: 403 });
-    }
-
-    if (parsed.data.folderId !== undefined && access.permission !== "owner") {
-      return NextResponse.json({ error: "Only the owner can move this diagram" }, { status: 403 });
-    }
-    const diagram = await updateDiagram(id, user.id, parsed.data);
-    if (!diagram) return NextResponse.json({ error: "Diagram or destination folder unavailable" }, { status: 404 });
-    log.done(200, "updated diagram", { userId: user.id });
-    return NextResponse.json(diagram);
+    const { baseRevision, ...changes } = parsed.data;
+    const result = await updateDiagram(id, changes, user, baseRevision);
+    log.done(result.status, `diagram update ${id}`, { userId: user.id });
+    return NextResponse.json(result.body, { status: result.status });
   } catch (err) {
     log.fail(err);
     return NextResponse.json({ error: "Internal error" }, { status: 500 });

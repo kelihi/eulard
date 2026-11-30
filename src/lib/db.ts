@@ -1,5 +1,8 @@
 import pg from "pg";
-import { GOOGLE_ONLY, PENDING_INVITE } from "@/lib/sign-in-policy";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { GOOGLE_ONLY, PENDING_INVITE, isOrganizationEmail } from "@/lib/sign-in-policy";
 
 const { Pool } = pg;
 
@@ -238,7 +241,7 @@ export async function initializeDatabase(): Promise<void> {
   `);
   await query("CREATE INDEX IF NOT EXISTS idx_diagram_versions_diagram ON diagram_versions(diagram_id)");
   await query("CREATE INDEX IF NOT EXISTS idx_diagram_versions_diagram_id ON diagram_versions(diagram_id, id ASC)");
-
+  await ensureRecoverySchema();
 }
 
 // --- Users ---
@@ -489,14 +492,9 @@ export async function transferFolderOwnership(folderId: string, ownerId: string,
 
 // --- Diagrams ---
 
-export async function listDiagrams(userId: string, userEmail?: string) {
-  // Get allowed org domains to check for org-shared diagrams
-  const orgDomains = (process.env.AUTH_GOOGLE_ALLOWED_DOMAINS || "").split(",").map(d => d.trim()).filter(Boolean);
-  const emailDomain = userEmail?.split("@")[1]?.toLowerCase();
-  const isOrgUser = emailDomain ? orgDomains.includes(emailDomain) : false;
-
+export async function listDiagrams(userId: string, userEmail?: string, page?: { title: string; limit: number; offset: number }) {
   return query(
-    `SELECT d.id, d.title, d.folder_id AS "folderId", d.updated_at AS "updatedAt",
+    `SELECT * FROM (SELECT d.id, d.title, d.folder_id AS "folderId", d.updated_at AS "updatedAt",
             FALSE AS "isShared", NULL AS "permission", NULL AS "ownerEmail", d.org_shared AS "orgShared"
      FROM diagrams d
      WHERE d.user_id = $1
@@ -507,6 +505,7 @@ export async function listDiagrams(userId: string, userEmail?: string) {
      JOIN diagram_shares ds ON ds.diagram_id = d.id
      JOIN users u ON u.id = d.user_id
      WHERE ds.shared_with_user_id = $1
+       AND d.user_id != $1
      UNION ALL
      SELECT d.id, d.title, d.folder_id AS "folderId", d.updated_at AS "updatedAt",
             TRUE AS "isShared", fs.permission, u.email AS "ownerEmail", d.org_shared AS "orgShared"
@@ -516,7 +515,7 @@ export async function listDiagrams(userId: string, userEmail?: string) {
      WHERE fs.shared_with_user_id = $1
        AND d.user_id != $1
        AND d.id NOT IN (SELECT diagram_id FROM diagram_shares WHERE shared_with_user_id = $1)
-     ${isOrgUser ? `
+     ${isOrganizationEmail(userEmail) ? `
      UNION ALL
      SELECT d.id, d.title, NULL AS "folderId", d.updated_at AS "updatedAt",
             TRUE AS "isShared", d.org_shared AS "permission", u.email AS "ownerEmail", d.org_shared AS "orgShared"
@@ -531,28 +530,46 @@ export async function listDiagrams(userId: string, userEmail?: string) {
          WHERE fs2.shared_with_user_id = $1
        )
      ` : ""}
-     ORDER BY "updatedAt" DESC`,
-    [userId]
+     ) visible
+     ${page ? "WHERE strpos(lower(title), lower($2)) > 0" : ""}
+     ORDER BY "updatedAt" DESC, id
+     ${page ? "LIMIT $3 OFFSET $4" : ""}`,
+    page ? [userId, page.title, page.limit, page.offset] : [userId]
   );
 }
 
 
+interface DiagramRow {
+  id: string;
+  title: string;
+  code: string;
+  positions: string | null;
+  styleOverrides: string | null;
+  userId: string;
+  folderId: string | null;
+  orgShared: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const diagramColumns = `id, title, code, positions, style_overrides AS "styleOverrides",
+  user_id AS "userId", folder_id AS "folderId", org_shared AS "orgShared",
+  created_at AS "createdAt", updated_at AS "updatedAt"`;
+
+function documentContent({ title, code, positions, styleOverrides }: DiagramRow) {
+  return { title, code, positions, styleOverrides };
+}
+
+function withRevision(row: DiagramRow) {
+  const revision = createHash("sha256")
+    .update(JSON.stringify([row.id, documentContent(row)]))
+    .digest("hex");
+  return { ...row, revision };
+}
+
 export async function getDiagram(id: string) {
-  return queryOne<{
-    id: string;
-    title: string;
-    code: string;
-    positions: string | null;
-    styleOverrides: string | null;
-    userId: string;
-    folderId: string | null;
-    orgShared: string | null;
-    createdAt: string;
-    updatedAt: string;
-  }>(
-    'SELECT id, title, code, positions, style_overrides AS "styleOverrides", user_id AS "userId", folder_id AS "folderId", org_shared AS "orgShared", created_at AS "createdAt", updated_at AS "updatedAt" FROM diagrams WHERE id = $1',
-    [id]
-  );
+  const row = await queryOne<DiagramRow>(`SELECT ${diagramColumns} FROM diagrams WHERE id = $1`, [id]);
+  return row ? withRevision(row) : null;
 }
 
 export async function createDiagram(
@@ -572,59 +589,115 @@ export async function createDiagram(
   return inserted ? getDiagram(id) : null;
 }
 
+type DiagramChanges = Partial<Pick<DiagramRow, "title" | "code" | "positions" | "styleOverrides" | "folderId" | "orgShared">>;
+const changeColumns: Record<keyof DiagramChanges, string> = {
+  title: "title", code: "code", positions: "positions", styleOverrides: "style_overrides",
+  folderId: "folder_id", orgShared: "org_shared",
+};
+
 export async function updateDiagram(
   id: string,
-  userId: string,
-  data: { title?: string; code?: string; positions?: string | null; styleOverrides?: string | null; folderId?: string | null; orgShared?: string | null }
+  changes: DiagramChanges,
+  user: { id: string; email: string },
+  baseRevision?: string
 ) {
-  const fields: string[] = [];
-  const values: unknown[] = [];
-  let paramIdx = 1;
+  await ensureRecoverySchema();
+  return inTransaction(async client => {
+    // Match the folder-then-diagram lock order of folder transfers.
+    const destination = changes.folderId != null && await client.query(
+      "SELECT 1 FROM folders WHERE id = $1 AND user_id = $2 FOR SHARE", [changes.folderId, user.id]
+    );
+    const { rows: [row] } = await client.query<DiagramRow>(
+      `SELECT ${diagramColumns} FROM diagrams WHERE id = $1 FOR UPDATE`, [id]
+    );
+    const permission = row && await diagramPermission(row, user.id, user.email, client);
+    if (!permission) return { status: 404, body: { error: "Not found" } };
+    if (permission === "view") return { status: 403, body: { error: "View-only access" } };
+    if (changes.orgShared !== undefined && permission !== "owner") {
+      return { status: 403, body: { error: "Only the owner can change organization sharing" } };
+    }
 
-  if (data.title !== undefined) {
-    fields.push(`title = $${paramIdx++}`);
-    values.push(data.title);
-  }
-  if (data.code !== undefined) {
-    fields.push(`code = $${paramIdx++}`);
-    values.push(data.code);
-  }
-  if (data.positions !== undefined) {
-    fields.push(`positions = $${paramIdx++}`);
-    values.push(data.positions);
-  }
-  if (data.styleOverrides !== undefined) {
-    fields.push(`style_overrides = $${paramIdx++}`);
-    values.push(data.styleOverrides);
-  }
-  if (data.folderId !== undefined) {
-    fields.push(`folder_id = $${paramIdx++}`);
-    values.push(data.folderId);
-  }
-  if (data.orgShared !== undefined) {
-    fields.push(`org_shared = $${paramIdx++}`);
-    values.push(data.orgShared);
-  }
+    if (changes.folderId !== undefined && permission !== "owner") {
+      return { status: 403, body: { error: "Only the owner can move this diagram" } };
+    }
+    if (destination && !destination.rowCount) {
+      return { status: 404, body: { error: "Diagram or destination folder unavailable" } };
+    }
 
-  if (fields.length === 0) return getDiagram(id);
+    const current = withRevision(row);
+    if (baseRevision !== undefined && baseRevision !== current.revision) {
+      return { status: 409, body: { error: "Diagram changed. Read it again before editing.", currentRevision: current.revision } };
+    }
 
-  fields.push("updated_at = NOW()");
-  values.push(id);
+    const keys = (Object.keys(changeColumns) as (keyof DiagramChanges)[]).filter(
+      key => changes[key] !== undefined && changes[key] !== row[key]
+    );
+    if (!keys.length) return { status: 200, body: current };
 
-  let where = `id = $${paramIdx++}`;
-  if (data.folderId !== undefined || data.orgShared !== undefined) {
-    where += ` AND user_id = $${paramIdx++}`;
-    values.push(userId);
+    const fields = keys.map((key, index) => `${changeColumns[key]} = $${index + 2}`);
+    const result = await client.query<DiagramRow>(
+      `UPDATE diagrams SET ${fields.join(", ")}, updated_at = NOW() WHERE id = $1 RETURNING ${diagramColumns}`,
+      [id, ...keys.map(key => changes[key])]
+    );
+    const updated = withRevision(result.rows[0]);
+    if (updated.revision !== current.revision) {
+      await client.query(
+        "INSERT INTO diagram_recovery (diagram_id, owner_id, content) VALUES ($1, $2, $3)",
+        [id, row.userId, documentContent(row)]
+      );
+      await client.query(
+        `DELETE FROM diagram_recovery WHERE diagram_id = $1 AND id IN
+          (SELECT id FROM diagram_recovery WHERE diagram_id = $1 ORDER BY id DESC OFFSET 20)`, [id]
+      );
+    }
+    return { status: 200, body: updated };
+  });
+}
+
+async function inTransaction<T>(operation: (client: pg.PoolClient) => Promise<T>) {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const result = await operation(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
   }
-  if (data.folderId != null) {
-    where += ` AND EXISTS (SELECT 1 FROM folders WHERE id = $${paramIdx++} AND user_id = $${paramIdx} FOR SHARE)`;
-    values.push(data.folderId, userId);
-  }
-  const updated = await queryOne(
-    `UPDATE diagrams SET ${fields.join(", ")} WHERE ${where} RETURNING id`,
-    values
+}
+
+export async function readDiagramRecovery(diagramId: string, ownerId: string, recoveryId: string | null) {
+  await ensureRecoverySchema();
+  // Check both current ownership and ownership when the content was captured.
+  const columns = recoveryId ? "r.id, r.content" : 'r.id, r.created_at AS "createdAt"';
+  return query(
+    `SELECT ${columns} FROM diagram_recovery r JOIN diagrams d ON d.id = r.diagram_id
+     WHERE d.id = $1 AND d.user_id = $2 AND r.owner_id = $2
+     ${recoveryId ? "AND r.id = $3" : ""} ORDER BY r.id DESC LIMIT 20`,
+    recoveryId ? [diagramId, ownerId, recoveryId] : [diagramId, ownerId]
   );
-  return updated ? getDiagram(id) : null;
+}
+
+let recoverySchemaReady: Promise<void> | undefined;
+
+function ensureRecoverySchema(): Promise<void> {
+  // Finish DDL before any diagram row locks. Each instance checks once, and
+  // the database serializes first-time creation across Cloud Run instances.
+  recoverySchemaReady ??= inTransaction(async client => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('eulard:diagram_recovery'))");
+    const { rows: [row] } = await client.query("SELECT to_regclass('diagram_recovery') AS existing");
+    if (!row.existing) {
+      const ddl = await readFile(path.join(process.cwd(), "src/lib/schema/diagram-recovery.sql"), "utf8");
+      await client.query(ddl);
+    }
+  }).catch(err => {
+    recoverySchemaReady = undefined;
+    throw err;
+  });
+  return recoverySchemaReady;
 }
 
 export async function deleteDiagram(id: string) {
@@ -633,48 +706,48 @@ export async function deleteDiagram(id: string) {
 
 // --- Diagram access control ---
 
-export async function canAccessDiagram(
-  diagramId: string,
-  userId: string,
-  userEmail?: string
-): Promise<{ access: boolean; permission: "owner" | "edit" | "view" | null }> {
+export async function canAccessDiagram(diagramId: string, userId: string, userEmail?: string) {
   const diagram = await getDiagram(diagramId);
-  if (!diagram) return { access: false, permission: null };
+  const permission = diagram && await diagramPermission(diagram, userId, userEmail, getPool());
+  return { access: !!permission, permission, diagram: permission ? diagram : null };
+}
 
+async function diagramPermission(
+  diagram: DiagramRow,
+  userId: string,
+  userEmail: string | undefined,
+  db: Pick<pg.PoolClient, "query">
+): Promise<"owner" | "edit" | "view" | null> {
   if (diagram.userId === userId) {
-    return { access: true, permission: "owner" };
+    return "owner";
   }
 
-  const share = await queryOne<{ permission: string }>(
+  const { rows: [share] } = await db.query<{ permission: "view" | "edit" }>(
     "SELECT permission FROM diagram_shares WHERE diagram_id = $1 AND shared_with_user_id = $2",
-    [diagramId, userId]
+    [diagram.id, userId]
   );
 
   if (share) {
-    return { access: true, permission: share.permission as "edit" | "view" };
+    return share.permission;
   }
 
   // Check folder-level sharing
   if (diagram.folderId) {
-    const folderShare = await queryOne<{ permission: string }>(
+    const { rows: [folderShare] } = await db.query<{ permission: "view" }>(
       "SELECT permission FROM folder_shares WHERE folder_id = $1 AND shared_with_user_id = $2",
       [diagram.folderId, userId]
     );
     if (folderShare) {
-      return { access: true, permission: folderShare.permission as "view" };
+      return folderShare.permission;
     }
   }
 
   // Check org-wide sharing
-  if (diagram.orgShared && userEmail) {
-    const orgDomains = (process.env.AUTH_GOOGLE_ALLOWED_DOMAINS || "").split(",").map(d => d.trim()).filter(Boolean);
-    const emailDomain = userEmail.split("@")[1]?.toLowerCase();
-    if (emailDomain && orgDomains.includes(emailDomain)) {
-      return { access: true, permission: diagram.orgShared as "edit" | "view" };
-    }
+  if (diagram.orgShared && isOrganizationEmail(userEmail)) {
+    return diagram.orgShared as "edit" | "view";
   }
 
-  return { access: false, permission: null };
+  return null;
 }
 
 // --- Sharing ---

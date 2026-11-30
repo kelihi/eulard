@@ -15,7 +15,13 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const diagrams = await listDiagrams(user.id, user.email);
+    const params = new URL(request.url).searchParams;
+    const paged = ["title", "limit", "offset"].some(key => params.has(key));
+    const page = listPageSchema.safeParse(Object.fromEntries(params));
+    if (!page.success) {
+      return NextResponse.json({ error: "Invalid diagram list parameters" }, { status: 400 });
+    }
+    const diagrams = await listDiagrams(user.id, user.email, paged ? page.data : undefined);
     log.done(200, `listed ${diagrams.length} diagrams`, { userId: user.id });
     return NextResponse.json(diagrams);
   } catch (err) {
@@ -23,6 +29,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Internal error" }, { status: 500 });
   }
 }
+
+const listPageSchema = z.object({
+  title: z.string().max(200).default(""),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+});
 
 const createSchema = z.object({
   title: z.string().min(1).max(200).optional().default("Untitled Diagram"),
@@ -44,7 +56,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
     const parsed = createSchema.safeParse(body);
 
     if (!parsed.success) {
